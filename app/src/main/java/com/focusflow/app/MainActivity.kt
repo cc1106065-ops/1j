@@ -1,6 +1,7 @@
 package com.focusflow.app
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
@@ -13,7 +14,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,20 +38,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -66,7 +64,6 @@ import java.util.Locale
 private val BgWhite = Color(0xFFFFFFFF)
 private val LavenderTrack = Color(0xFFF1EFFD)
 private val LavenderProgress = Color(0xFF9B8AFB)
-private val PeachCenter = Color(0xFFFDF1E2)
 private val InkBlack = Color(0xFF141414)
 private val SubGray = Color(0xFF5A5A60)
 private val PillSelected = Color(0xFFEAEAEA)
@@ -77,7 +74,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 全程常亮不息屏（与播放视频一致）
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         @Suppress("DEPRECATION")
         window.statusBarColor = AndroidColor.TRANSPARENT
@@ -161,8 +157,10 @@ private fun formatDurationSec(sec: Int): String {
 }
 
 @Composable
-private fun rememberFullClock(): String {
-    val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+private fun rememberClockParts(): Triple<String, String, String> {
+    val hFmt = remember { SimpleDateFormat("HH", Locale.getDefault()) }
+    val mFmt = remember { SimpleDateFormat("mm", Locale.getDefault()) }
+    val sFmt = remember { SimpleDateFormat("ss", Locale.getDefault()) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -170,7 +168,8 @@ private fun rememberFullClock(): String {
             delay(500L)
         }
     }
-    return fmt.format(Date(nowMs))
+    val d = Date(nowMs)
+    return Triple(hFmt.format(d), mFmt.format(d), sFmt.format(d))
 }
 
 @Composable
@@ -221,11 +220,7 @@ fun FocusFlowApp() {
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgWhite)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         when (selectedTab) {
             0 -> TodoScreen(
                 todos = todos,
@@ -284,13 +279,6 @@ fun FocusFlowApp() {
                         timeRange = task.timeRange,
                         taskId = task.id
                     )
-                },
-                onPauseResumeManual = {
-                    if (timerState.isRunning) {
-                        FocusTimerService.sendAction(context, FocusTimerService.ACTION_PAUSE_MANUAL)
-                    } else {
-                        FocusTimerService.sendAction(context, FocusTimerService.ACTION_RESUME_MANUAL)
-                    }
                 },
                 onReturnAuto = {
                     FocusTimerService.sendAction(context, FocusTimerService.ACTION_RETURN_AUTO)
@@ -373,327 +361,161 @@ fun FocusFlowApp() {
 }
 
 @Composable
-private fun UniformClockText(
-    clockText: String,
-    fontSize: TextUnit
-) {
-    Text(
-        text = clockText,
-        fontSize = fontSize,
-        fontWeight = FontWeight.Bold,
-        fontFamily = FontFamily.SansSerif,
-        color = InkBlack,
-        letterSpacing = 1.sp,
-        maxLines = 1,
-        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
-    )
-}
-
-@Composable
-private fun CenteredCountdownRing(
-    ringSize: Dp,
-    strokeDp: Dp,
-    progress: Float,
-    showProgress: Boolean,
-    countdownText: String,
-    countdownSize: TextUnit,
-    countdownColor: Color = InkBlack
-) {
-    Box(
-        modifier = Modifier.size(ringSize),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = strokeDp.toPx()
-            val diameter = size.minDimension - strokePx
-            val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-
-            drawArc(
-                color = LavenderTrack,
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = Size(diameter, diameter),
-                style = Stroke(width = strokePx)
-            )
-            if (showProgress && progress > 0f) {
-                drawArc(
-                    color = LavenderProgress,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = Size(diameter, diameter),
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                )
-            }
-            drawCircle(
-                color = PeachCenter,
-                radius = (diameter - strokePx) / 2f
-            )
-        }
-
-        // 圆圈正中间显示超大倒计时（多少分多少秒）
-        Text(
-            text = countdownText,
-            fontSize = countdownSize,
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Medium,
-            color = countdownColor,
-            letterSpacing = 1.sp,
-            maxLines = 1,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
-        )
-    }
-}
-
-@Composable
 fun FocusScreen(
     timerState: TimerState,
     isLandscape: Boolean,
     dockVisible: Boolean,
     onStartTaskEarly: (QueuedTask) -> Unit,
-    onPauseResumeManual: () -> Unit,
     onReturnAuto: () -> Unit
 ) {
-    val clockText = rememberFullClock()
-    val bottomPadding = if (dockVisible) (if (isLandscape) 64.dp else 82.dp) else 0.dp
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE) }
+    val savedStyle = remember { prefs.getInt("ui_style_index", 0).coerceIn(0, FocusStyleList.lastIndex) }
 
-    if (timerState.isManualMode && timerState.currentIndex !in timerState.queue.indices) {
-        ManualFocusContent(
-            timerState = timerState,
-            clockText = clockText,
-            isLandscape = isLandscape,
-            bottomPadding = bottomPadding,
-            onPauseResume = onPauseResumeManual,
-            onReturnAuto = onReturnAuto
-        )
-        return
+    val (clockH, clockM, clockS) = rememberClockParts()
+    val bottomPadding = if (dockVisible) (if (isLandscape) 64.dp else 82.dp) else 0.dp
+    val coroutineScope = rememberCoroutineScope()
+
+    // 上下滑动：切换 6 套不同 UI 规格
+    val stylePagerState = rememberPagerState(
+        initialPage = savedStyle,
+        pageCount = { FocusStyleList.size }
+    )
+    LaunchedEffect(stylePagerState.currentPage) {
+        prefs.edit().putInt("ui_style_index", stylePagerState.currentPage).apply()
     }
 
     val queue = timerState.queue
-    if (queue.isEmpty() || (!timerState.isRunning && !timerState.isWaitingUpcoming && !timerState.isManualMode)) {
-        EmptyFocusContent(
-            clockText = clockText,
-            isLandscape = isLandscape,
-            bottomPadding = bottomPadding
-        )
-        return
+    val hasQueue = queue.isNotEmpty()
+    val targetIndex = if (hasQueue) {
+        timerState.currentIndex.coerceIn(0, queue.lastIndex)
+    } else {
+        0
     }
 
-    val targetIndex = timerState.currentIndex.coerceIn(0, queue.lastIndex)
-    val pagerState = rememberPagerState(
+    // 左右滑动：切换上一个 / 下一个日程
+    val schedulePagerState = rememberPagerState(
         initialPage = targetIndex,
-        pageCount = { queue.size }
+        pageCount = { if (hasQueue) queue.size else 1 }
     )
-    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(timerState.taskId, targetIndex, queue.size) {
-        if (targetIndex in queue.indices && pagerState.currentPage != targetIndex) {
-            pagerState.animateScrollToPage(targetIndex)
+        if (hasQueue && targetIndex in queue.indices && schedulePagerState.currentPage != targetIndex) {
+            schedulePagerState.animateScrollToPage(targetIndex)
         }
     }
+
+    val currentStyleMeta = FocusStyleList[stylePagerState.currentPage]
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(bottom = bottomPadding),
-        contentAlignment = Alignment.Center
+            .background(currentStyleMeta.bgColor)
     ) {
-        HorizontalPager(
-            state = pagerState,
+        VerticalPager(
+            state = stylePagerState,
             modifier = Modifier.fillMaxSize()
-        ) { page ->
-            val task = queue[page]
-            val isThisActive = timerState.isRunning && timerState.taskId == task.id
-            val isThisWaiting = !timerState.isRunning && timerState.isWaitingUpcoming && timerState.taskId == task.id
-            val animatedProgress by animateFloatAsState(
-                targetValue = if (isThisActive) timerState.progress else 0f,
-                label = "ring_$page"
-            )
-            val displaySec = when {
-                isThisActive -> timerState.remainingSeconds
-                isThisWaiting -> timerState.secondsUntilUpcoming
-                else -> task.durationSeconds
-            }
-            val mins = (task.durationSeconds / 60).coerceAtLeast(1)
-            val rangeLine = "${task.timeRange} · ${mins}分钟"
-
-            if (isLandscape) {
-                // 横屏三栏对称布局：圆圈正居屏幕中央，左侧统一字体当前时间，右侧日程名称
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // 左栏：当前时间（时:分:秒 统一字体）
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        UniformClockText(clockText = clockText, fontSize = 44.sp)
-                    }
-
-                    // 中栏：超大圆圈正居屏幕中央 + 圆心大倒计时 + 圆圈下方显示时间段与时长
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        val ringSize = if (dockVisible) 244.dp else 286.dp
-                        val countSize = if (dockVisible) 58.sp else 68.sp
-                        CenteredCountdownRing(
-                            ringSize = ringSize,
-                            strokeDp = 32.dp,
-                            progress = animatedProgress,
-                            showProgress = isThisActive,
-                            countdownText = formatDurationSec(displaySec),
-                            countdownSize = countSize
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = rangeLine,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = SubGray,
-                            maxLines = 1
-                        )
-                    }
-
-                    // 右栏：日程名称（以及预览/手动控制按钮）
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = task.title,
-                            fontSize = 36.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = InkBlack,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (isThisActive && timerState.isManualMode) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = onPauseResumeManual,
-                                    shape = RoundedCornerShape(50),
-                                    colors = ButtonDefaults.buttonColors(containerColor = InkBlack)
-                                ) {
-                                    Text(if (timerState.isRunning) "暂停" else "继续", color = Color.White)
-                                }
-                                OutlinedButton(onClick = onReturnAuto, shape = RoundedCornerShape(50)) {
-                                    Text("恢复", color = InkBlack)
-                                }
-                            }
-                        } else if (!isThisActive && !isThisWaiting) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Button(
-                                onClick = { onStartTaskEarly(task) },
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(containerColor = InkBlack)
-                            ) {
-                                Text("提前开始", color = Color.White)
-                            }
-                        }
-                    }
-                }
-            } else {
-                // 竖屏布局：顶部统一字体当前时间 + 日程名，屏幕正中大圆圈（内嵌大倒计时），圆圈正下方时间段与时长
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    UniformClockText(clockText = clockText, fontSize = 52.sp)
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = task.title,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = InkBlack,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+        ) { styleIdx ->
+            HorizontalPager(
+                state = schedulePagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { scheduleIdx ->
+                val data = buildDisplayData(
+                    timerState = timerState,
+                    queue = queue,
+                    scheduleIdx = scheduleIdx,
+                    clockH = clockH,
+                    clockM = clockM,
+                    clockS = clockS,
+                    isLandscape = isLandscape,
+                    dockVisible = dockVisible
+                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    FocusStyleContent(
+                        styleIndex = styleIdx,
+                        data = data,
+                        bottomPadding = bottomPadding
                     )
 
-                    Spacer(modifier = Modifier.height(28.dp))
-
-                    CenteredCountdownRing(
-                        ringSize = 306.dp,
-                        strokeDp = 36.dp,
-                        progress = animatedProgress,
-                        showProgress = isThisActive,
-                        countdownText = formatDurationSec(displaySec),
-                        countdownSize = 72.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(22.dp))
-
-                    Text(
-                        text = rangeLine,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = SubGray
-                    )
-
-                    if (isThisActive && timerState.isManualMode) {
-                        Spacer(modifier = Modifier.height(18.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(
-                                onClick = onPauseResumeManual,
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(containerColor = InkBlack),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+                    // 如果用户左右滑到了非当前日程，底部留一个轻量按钮可提前开始
+                    if (hasQueue && scheduleIdx in queue.indices) {
+                        val task = queue[scheduleIdx]
+                        val isThisActive = timerState.isRunning && timerState.taskId == task.id
+                        val isThisWaiting = !timerState.isRunning && timerState.isWaitingUpcoming && timerState.taskId == task.id
+                        if (!isThisActive && !isThisWaiting) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(end = 18.dp, top = 14.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (FocusStyleList[styleIdx].isDark) Color(0x33FFFFFF) else Color(0xFF141414))
+                                    .clickable { onStartTaskEarly(task) }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
-                                Text(if (timerState.isRunning) "暂停" else "继续", color = Color.White, fontSize = 15.sp)
+                                Text("提前开始", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             }
-                            OutlinedButton(
-                                onClick = onReturnAuto,
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+                        } else if (isThisActive && timerState.isManualMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(end = 18.dp, top = 14.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (FocusStyleList[styleIdx].isDark) Color(0x33FFFFFF) else Color(0xFFEAEAEA))
+                                    .clickable { onReturnAuto() }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
-                                Text("恢复日历", color = InkBlack, fontSize = 15.sp)
+                                Text(
+                                    "恢复日历",
+                                    color = if (FocusStyleList[styleIdx].isDark) Color.White else InkBlack,
+                                    fontSize = 13.sp
+                                )
                             }
-                        }
-                    } else if (!isThisActive && !isThisWaiting) {
-                        Spacer(modifier = Modifier.height(18.dp))
-                        Button(
-                            onClick = { onStartTaskEarly(task) },
-                            shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(containerColor = InkBlack),
-                            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 12.dp)
-                        ) {
-                            Text("提前开始", color = Color.White, fontSize = 15.sp)
                         }
                     }
                 }
             }
         }
 
-        if (pagerState.currentPage != targetIndex && targetIndex in queue.indices) {
+        // 左上角：规格标签（点一下也可直接循环切换下一个规格，上下滑动同样切换）
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 18.dp, top = 14.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                    if (currentStyleMeta.isDark) Color(0x28FFFFFF) else Color(0x14141414)
+                )
+                .clickable {
+                    coroutineScope.launch {
+                        val next = (stylePagerState.currentPage + 1) % FocusStyleList.size
+                        stylePagerState.animateScrollToPage(next)
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = currentStyleMeta.shortLabel,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (currentStyleMeta.isDark) Color(0xCCFFFFFF) else Color(0xAA141414)
+            )
+        }
+
+        // 若左右滑到其他日程，顶部居中显示小胶囊一键回到当前执行日程
+        if (hasQueue && schedulePagerState.currentPage != targetIndex && targetIndex in queue.indices) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 12.dp)
+                    .padding(top = 14.dp)
                     .clip(RoundedCornerShape(50))
                     .background(LavenderTrack)
                     .clickable {
-                        coroutineScope.launch { pagerState.animateScrollToPage(targetIndex) }
+                        coroutineScope.launch { schedulePagerState.animateScrollToPage(targetIndex) }
                     }
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
             ) {
                 Text(
-                    text = "返回当前：${timerState.taskTitle}",
+                    text = "返回当前：${timerState.taskTitle.ifBlank { queue[targetIndex].title }}",
                     fontSize = 12.sp,
                     color = LavenderProgress,
                     fontWeight = FontWeight.Medium
@@ -703,168 +525,70 @@ fun FocusScreen(
     }
 }
 
-@Composable
-private fun ManualFocusContent(
+private fun buildDisplayData(
     timerState: TimerState,
-    clockText: String,
+    queue: List<QueuedTask>,
+    scheduleIdx: Int,
+    clockH: String,
+    clockM: String,
+    clockS: String,
     isLandscape: Boolean,
-    bottomPadding: Dp,
-    onPauseResume: () -> Unit,
-    onReturnAuto: () -> Unit
-) {
-    val animatedProgress by animateFloatAsState(
-        targetValue = timerState.progress,
-        label = "manualRing"
+    dockVisible: Boolean
+): FocusDisplayData {
+    // 手动临时任务且不在日历队列里
+    if (timerState.isManualMode && timerState.currentIndex !in queue.indices) {
+        val mins = (timerState.totalSeconds / 60).coerceAtLeast(1)
+        return FocusDisplayData(
+            title = timerState.taskTitle,
+            timeRangeLine = "${timerState.timeRange} · ${mins}分钟",
+            countdownText = formatDurationSec(timerState.remainingSeconds),
+            progress = timerState.progress,
+            showProgress = true,
+            clockHour = clockH,
+            clockMinute = clockM,
+            clockSecond = clockS,
+            isLandscape = isLandscape,
+            dockVisible = dockVisible
+        )
+    }
+
+    if (queue.isEmpty() || scheduleIdx !in queue.indices) {
+        return FocusDisplayData(
+            title = "暂无日程",
+            timeRangeLine = "等待谷歌日历同步",
+            countdownText = "00:00",
+            progress = 0f,
+            showProgress = false,
+            clockHour = clockH,
+            clockMinute = clockM,
+            clockSecond = clockS,
+            isLandscape = isLandscape,
+            dockVisible = dockVisible
+        )
+    }
+
+    val task = queue[scheduleIdx]
+    val isThisActive = timerState.isRunning && timerState.taskId == task.id
+    val isThisWaiting = !timerState.isRunning && timerState.isWaitingUpcoming && timerState.taskId == task.id
+    val displaySec = when {
+        isThisActive -> timerState.remainingSeconds
+        isThisWaiting -> timerState.secondsUntilUpcoming
+        else -> task.durationSeconds
+    }
+    val mins = (task.durationSeconds / 60).coerceAtLeast(1)
+
+    return FocusDisplayData(
+        title = task.title,
+        timeRangeLine = "${task.timeRange} · ${mins}分钟",
+        countdownText = formatDurationSec(displaySec),
+        progress = if (isThisActive) timerState.progress else 0f,
+        showProgress = isThisActive,
+        clockHour = clockH,
+        clockMinute = clockM,
+        clockSecond = clockS,
+        isLandscape = isLandscape,
+        dockVisible = dockVisible
     )
-    val mins = (timerState.totalSeconds / 60).coerceAtLeast(1)
-    val rangeLine = "${timerState.timeRange} · ${mins}分钟"
-
-    if (isLandscape) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = bottomPadding),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                UniformClockText(clockText = clockText, fontSize = 44.sp)
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CenteredCountdownRing(
-                    ringSize = 264.dp,
-                    strokeDp = 32.dp,
-                    progress = animatedProgress,
-                    showProgress = true,
-                    countdownText = formatDurationSec(timerState.remainingSeconds),
-                    countdownSize = 62.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(rangeLine, fontSize = 16.sp, color = SubGray)
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(timerState.taskTitle, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = InkBlack)
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onPauseResume,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = InkBlack)
-                    ) {
-                        Text(if (timerState.isRunning) "暂停" else "继续", color = Color.White)
-                    }
-                    OutlinedButton(onClick = onReturnAuto, shape = RoundedCornerShape(50)) {
-                        Text("结束", color = InkBlack)
-                    }
-                }
-            }
-        }
-    } else {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = bottomPadding),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            UniformClockText(clockText = clockText, fontSize = 52.sp)
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(timerState.taskTitle, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = InkBlack)
-            Spacer(modifier = Modifier.height(28.dp))
-            CenteredCountdownRing(
-                ringSize = 306.dp,
-                strokeDp = 36.dp,
-                progress = animatedProgress,
-                showProgress = true,
-                countdownText = formatDurationSec(timerState.remainingSeconds),
-                countdownSize = 72.sp
-            )
-            Spacer(modifier = Modifier.height(22.dp))
-            Text(rangeLine, fontSize = 18.sp, color = SubGray)
-            Spacer(modifier = Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = onPauseResume,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = InkBlack),
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
-                ) {
-                    Text(if (timerState.isRunning) "暂停" else "继续", color = Color.White, fontSize = 15.sp)
-                }
-                OutlinedButton(
-                    onClick = onReturnAuto,
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
-                ) {
-                    Text("结束", color = InkBlack, fontSize = 15.sp)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyFocusContent(
-    clockText: String,
-    isLandscape: Boolean,
-    bottomPadding: Dp
-) {
-    if (isLandscape) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = bottomPadding),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                UniformClockText(clockText = clockText, fontSize = 44.sp)
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CenteredCountdownRing(
-                    ringSize = 276.dp,
-                    strokeDp = 32.dp,
-                    progress = 0f,
-                    showProgress = false,
-                    countdownText = "00:00",
-                    countdownSize = 64.sp,
-                    countdownColor = SubGray
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("暂无日程", fontSize = 16.sp, color = SubGray)
-            }
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Text("待机中", fontSize = 28.sp, fontWeight = FontWeight.Medium, color = SubGray)
-            }
-        }
-    } else {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = bottomPadding),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            UniformClockText(clockText = clockText, fontSize = 52.sp)
-            Spacer(modifier = Modifier.height(28.dp))
-            CenteredCountdownRing(
-                ringSize = 300.dp,
-                strokeDp = 36.dp,
-                progress = 0f,
-                showProgress = false,
-                countdownText = "00:00",
-                countdownSize = 70.sp,
-                countdownColor = SubGray
-            )
-            Spacer(modifier = Modifier.height(22.dp))
-            Text("暂无日程", fontSize = 18.sp, color = SubGray)
-        }
-    }
 }
 
 @Composable
@@ -885,6 +609,7 @@ fun CalendarScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(BgWhite)
             .padding(horizontal = 24.dp)
             .padding(top = 24.dp, bottom = bottomPad)
     ) {
@@ -1009,6 +734,7 @@ fun TodoScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(BgWhite)
             .padding(horizontal = 24.dp)
             .padding(top = 24.dp, bottom = bottomPad)
     ) {
