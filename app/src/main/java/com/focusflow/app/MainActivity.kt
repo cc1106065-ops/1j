@@ -376,13 +376,17 @@ fun FocusScreen(
     val bottomPadding = if (dockVisible) (if (isLandscape) 64.dp else 82.dp) else 0.dp
     val coroutineScope = rememberCoroutineScope()
 
-    // 上下滑动：切换 6 套不同 UI 规格
+    // 上下滑动：切换 7 套高对比度日间 UI 规格
     val stylePagerState = rememberPagerState(
         initialPage = savedStyle,
         pageCount = { FocusStyleList.size }
     )
+    var showStyleBadge by remember { mutableStateOf(true) }
     LaunchedEffect(stylePagerState.currentPage) {
         prefs.edit().putInt("ui_style_index", stylePagerState.currentPage).apply()
+        showStyleBadge = true
+        delay(2000L)
+        showStyleBadge = false
     }
 
     val queue = timerState.queue
@@ -448,7 +452,7 @@ fun FocusScreen(
                                     .align(Alignment.TopEnd)
                                     .padding(end = 18.dp, top = 14.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (FocusStyleList[styleIdx].isDark) Color(0x33FFFFFF) else Color(0xFF141414))
+                                    .background(Color(0xFF141414))
                                     .clickable { onStartTaskEarly(task) }
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
@@ -460,13 +464,13 @@ fun FocusScreen(
                                     .align(Alignment.TopEnd)
                                     .padding(end = 18.dp, top = 14.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (FocusStyleList[styleIdx].isDark) Color(0x33FFFFFF) else Color(0xFFEAEAEA))
+                                    .background(Color(0xFFEAEAEA))
                                     .clickable { onReturnAuto() }
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     "恢复日历",
-                                    color = if (FocusStyleList[styleIdx].isDark) Color.White else InkBlack,
+                                    color = InkBlack,
                                     fontSize = 13.sp
                                 )
                             }
@@ -476,29 +480,28 @@ fun FocusScreen(
             }
         }
 
-        // 左上角：规格标签（点一下也可直接循环切换下一个规格，上下滑动同样切换）
-        Box(
+        // 左上角：规格标签，切换时显示 2 秒后自动淡出隐藏
+        AnimatedVisibility(
+            visible = showStyleBadge,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = 18.dp, top = 14.dp)
-                .clip(RoundedCornerShape(50))
-                .background(
-                    if (currentStyleMeta.isDark) Color(0x28FFFFFF) else Color(0x14141414)
-                )
-                .clickable {
-                    coroutineScope.launch {
-                        val next = (stylePagerState.currentPage + 1) % FocusStyleList.size
-                        stylePagerState.animateScrollToPage(next)
-                    }
-                }
-                .padding(horizontal = 12.dp, vertical = 5.dp)
         ) {
-            Text(
-                text = currentStyleMeta.shortLabel,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (currentStyleMeta.isDark) Color(0xCCFFFFFF) else Color(0xAA141414)
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(currentStyleMeta.badgeBg)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = currentStyleMeta.shortLabel,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = currentStyleMeta.badgeFg
+                )
+            }
         }
 
         // 若左右滑到其他日程，顶部居中显示小胶囊一键回到当前执行日程
