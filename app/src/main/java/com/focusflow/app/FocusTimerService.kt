@@ -173,13 +173,13 @@ class FocusTimerService : Service() {
         when (intent?.action) {
             ACTION_START_AUTO_PILOT -> {
                 forceReloadCalendar = true
-                CalendarHelper.requestSystemSync()
+                CalendarHelper.requestSystemSync(applicationContext)
                 startForeground(NOTIF_ID, buildNotification("专注实时托管中", "正在读取今日谷歌日历..."))
                 ensureEngineRunning()
             }
             ACTION_REFRESH_CALENDAR -> {
                 forceReloadCalendar = true
-                CalendarHelper.requestSystemSync()
+                CalendarHelper.requestSystemSync(applicationContext)
                 ensureEngineRunning()
             }
             ACTION_START_MANUAL -> {
@@ -223,25 +223,28 @@ class FocusTimerService : Service() {
         engineJob = scope.launch {
             var tick = 0L
             while (true) {
-                // 每 2 秒自动重读一次本地日历数据库，或收到 ContentObserver 变更立即重读
-                if (forceReloadCalendar || tick % 2L == 0L) {
-                    forceReloadCalendar = false
-                    val freshEvents = withContext(Dispatchers.IO) {
-                        CalendarHelper.loadTodayEvents(applicationContext)
+                try {
+                    // 每 2 秒自动重读一次本地日历数据库，或收到 ContentObserver 变更立即重读
+                    if (forceReloadCalendar || tick % 2L == 0L) {
+                        forceReloadCalendar = false
+                        val freshEvents = withContext(Dispatchers.IO) {
+                            CalendarHelper.loadTodayEvents(applicationContext)
+                        }
+                        TimerRepository.updateEvents(freshEvents)
+                        cachedQueue = CalendarHelper.toQueuedTasks(freshEvents)
                     }
-                    TimerRepository.updateEvents(freshEvents)
-                    cachedQueue = CalendarHelper.toQueuedTasks(freshEvents)
-                }
 
-                // 每 20 秒主动请求一次系统谷歌日历同步（尽可能提高云端刷新频率）
-                if (tick % 20L == 0L) {
-                    withContext(Dispatchers.IO) {
-                        CalendarHelper.requestSystemSync()
+                    // 每 20 秒按实际日历账号主动请求一次系统谷歌日历同步
+                    if (tick % 20L == 0L) {
+                        withContext(Dispatchers.IO) {
+                            CalendarHelper.requestSystemSync(applicationContext)
+                        }
                     }
-                }
 
-                val now = System.currentTimeMillis()
-                evaluateTick(now)
+                    val now = System.currentTimeMillis()
+                    evaluateTick(now)
+                } catch (_: Exception) {
+                }
 
                 tick++
                 delay(1000L)

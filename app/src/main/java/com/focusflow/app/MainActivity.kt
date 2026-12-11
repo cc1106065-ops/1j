@@ -20,16 +20,20 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -60,6 +64,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val BgWhite = Color(0xFFFFFFFF)
 private val LavenderTrack = Color(0xFFF1EFFD)
@@ -139,9 +144,31 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) ==
             PackageManager.PERMISSION_GRANTED
         ) {
-            FocusTimerService.requestRefresh(this)
+            FocusTimerService.startAutoPilot(this)
         }
     }
+}
+
+private fun loadCustomConfig(context: Context): FocusCustomConfig {
+    val p = context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
+    return FocusCustomConfig(
+        scalePercent = p.getInt("cfg_scale", 100).coerceIn(50, 150),
+        offsetX = p.getInt("cfg_off_x", 0).coerceIn(-240, 240),
+        offsetY = p.getInt("cfg_off_y", 0).coerceIn(-240, 240),
+        fgColorIndex = p.getInt("cfg_fg", 0).coerceIn(0, CustomFgPalette.size),
+        bgColorIndex = p.getInt("cfg_bg", 0).coerceIn(0, CustomBgPalette.size)
+    )
+}
+
+private fun saveCustomConfig(context: Context, cfg: FocusCustomConfig) {
+    context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
+        .edit()
+        .putInt("cfg_scale", cfg.scalePercent)
+        .putInt("cfg_off_x", cfg.offsetX)
+        .putInt("cfg_off_y", cfg.offsetY)
+        .putInt("cfg_fg", cfg.fgColorIndex)
+        .putInt("cfg_bg", cfg.bgColorIndex)
+        .apply()
 }
 
 private fun formatDurationSec(sec: Int): String {
@@ -177,6 +204,9 @@ fun FocusFlowApp() {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(2) }
     var dockVisible by remember { mutableStateOf(true) }
+    var showEditPanel by remember { mutableStateOf(false) }
+    var customConfig by remember { mutableStateOf(loadCustomConfig(context)) }
+
     val timerState by TimerRepository.state.collectAsState()
     val calendarEvents by TimerRepository.events.collectAsState()
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -219,6 +249,11 @@ fun FocusFlowApp() {
     }
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val updateConfig: (FocusCustomConfig) -> Unit = { next ->
+        customConfig = next
+        saveCustomConfig(context, next)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when (selectedTab) {
@@ -269,8 +304,9 @@ fun FocusFlowApp() {
             )
             else -> FocusScreen(
                 timerState = timerState,
+                customConfig = customConfig,
                 isLandscape = isLandscape,
-                dockVisible = dockVisible,
+                dockVisible = dockVisible && !showEditPanel,
                 onStartTaskEarly = { task ->
                     FocusTimerService.startManualFocus(
                         context = context,
@@ -286,9 +322,27 @@ fun FocusFlowApp() {
             )
         }
 
-        // 底部 Dock 栏（支持一键隐藏）
+        // 实时编辑浮层面板（透明紧凑，边调边看实时效果）
         AnimatedVisibility(
-            visible = dockVisible,
+            visible = showEditPanel,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            FocusEditPanel(
+                config = customConfig,
+                isLandscape = isLandscape,
+                onChange = updateConfig,
+                onReset = { updateConfig(FocusCustomConfig()) },
+                onClose = { showEditPanel = false }
+            )
+        }
+
+        // 底部 Dock 栏（含 待办 / 日历 / 专注 / 编辑 + 一键隐藏）
+        AnimatedVisibility(
+            visible = dockVisible && !showEditPanel,
             enter = fadeIn() + slideInVertically { it },
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier
@@ -301,7 +355,11 @@ fun FocusFlowApp() {
             ) {
                 BottomCapsuleBar(
                     selectedTab = selectedTab,
-                    onSelect = { selectedTab = it }
+                    onSelect = { selectedTab = it },
+                    onEditClick = {
+                        selectedTab = 2
+                        showEditPanel = true
+                    }
                 )
                 Box(
                     modifier = Modifier
@@ -319,7 +377,7 @@ fun FocusFlowApp() {
 
         // Dock 栏隐藏后，右下角保留极简呼出按钮
         AnimatedVisibility(
-            visible = !dockVisible,
+            visible = !dockVisible && !showEditPanel,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -361,8 +419,189 @@ fun FocusFlowApp() {
 }
 
 @Composable
+private fun FocusEditPanel(
+    config: FocusCustomConfig,
+    isLandscape: Boolean,
+    onChange: (FocusCustomConfig) -> Unit,
+    onReset: () -> Unit,
+    onClose: () -> Unit
+) {
+    val maxH = if (isLandscape) 220.dp else 360.dp
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxH)
+            .shadow(14.dp, RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xF2FFFFFF))
+            .border(1.dp, Color(0xFFE5E5EA), RoundedCornerShape(24.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // 顶部标题栏：重置 + 完成
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("自定义排版与配色", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = InkBlack)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CardBg)
+                        .clickable(onClick = onReset)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text("重置默认", fontSize = 12.sp, color = SubGray, fontWeight = FontWeight.Medium)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(InkBlack)
+                        .clickable(onClick = onClose)
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                ) {
+                    Text("完成", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+
+        // 1. 大小缩放（精确到 1%，50% ~ 150%）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("大小 ${config.scalePercent}%", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = InkBlack, modifier = Modifier.width(74.dp))
+            SmallPillBtn("-1%") {
+                onChange(config.copy(scalePercent = (config.scalePercent - 1).coerceIn(50, 150)))
+            }
+            Slider(
+                value = config.scalePercent.toFloat(),
+                onValueChange = { v ->
+                    onChange(config.copy(scalePercent = v.roundToInt().coerceIn(50, 150)))
+                },
+                valueRange = 50f..150f,
+                modifier = Modifier.weight(1f)
+            )
+            SmallPillBtn("+1%") {
+                onChange(config.copy(scalePercent = (config.scalePercent + 1).coerceIn(50, 150)))
+            }
+        }
+
+        // 2. 位置上下左右微调
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("位置", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = InkBlack, modifier = Modifier.width(40.dp))
+            SmallPillBtn("← 左") { onChange(config.copy(offsetX = (config.offsetX - 8).coerceIn(-240, 240))) }
+            SmallPillBtn("→ 右") { onChange(config.copy(offsetX = (config.offsetX + 8).coerceIn(-240, 240))) }
+            SmallPillBtn("↑ 上") { onChange(config.copy(offsetY = (config.offsetY - 8).coerceIn(-240, 240))) }
+            SmallPillBtn("↓ 下") { onChange(config.copy(offsetY = (config.offsetY + 8).coerceIn(-240, 240))) }
+            SmallPillBtn("归中") { onChange(config.copy(offsetX = 0, offsetY = 0)) }
+            Text("(${config.offsetX},${config.offsetY})", fontSize = 11.sp, color = SubGray)
+        }
+
+        // 3. 文字/主色（默认 + 10 种颜色）
+        ColorSwatchRow(
+            label = "文字颜色",
+            selectedIndex = config.fgColorIndex,
+            palette = CustomFgPalette,
+            onSelect = { idx -> onChange(config.copy(fgColorIndex = idx)) }
+        )
+
+        // 4. 背景颜色（默认 + 10 种背景色）
+        ColorSwatchRow(
+            label = "背景颜色",
+            selectedIndex = config.bgColorIndex,
+            palette = CustomBgPalette,
+            onSelect = { idx -> onChange(config.copy(bgColorIndex = idx)) }
+        )
+    }
+}
+
+@Composable
+private fun SmallPillBtn(text: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(CardBg)
+            .border(1.dp, Color(0xFFE0E0E6), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = InkBlack)
+    }
+}
+
+@Composable
+private fun ColorSwatchRow(
+    label: String,
+    selectedIndex: Int,
+    palette: List<SwatchColor>,
+    onSelect: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = InkBlack,
+            modifier = Modifier.width(62.dp)
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 0 = 跟随规格默认
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (selectedIndex == 0) InkBlack else CardBg)
+                    .clickable { onSelect(0) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    "默认",
+                    fontSize = 11.sp,
+                    color = if (selectedIndex == 0) Color.White else SubGray,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            palette.forEachIndexed { idx, sw ->
+                val active = selectedIndex == idx + 1
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(sw.color)
+                        .border(
+                            width = if (active) 2.5.dp else 1.dp,
+                            color = if (active) Color(0xFF7B61FF) else Color(0xFFCCCCCC),
+                            shape = CircleShape
+                        )
+                        .clickable { onSelect(idx + 1) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun FocusScreen(
     timerState: TimerState,
+    customConfig: FocusCustomConfig,
     isLandscape: Boolean,
     dockVisible: Boolean,
     onStartTaskEarly: (QueuedTask) -> Unit,
@@ -376,7 +615,6 @@ fun FocusScreen(
     val bottomPadding = if (dockVisible) (if (isLandscape) 64.dp else 82.dp) else 0.dp
     val coroutineScope = rememberCoroutineScope()
 
-    // 上下滑动：切换 7 套高对比度日间 UI 规格
     val stylePagerState = rememberPagerState(
         initialPage = savedStyle,
         pageCount = { FocusStyleList.size }
@@ -397,7 +635,6 @@ fun FocusScreen(
         0
     }
 
-    // 左右滑动：切换上一个 / 下一个日程
     val schedulePagerState = rememberPagerState(
         initialPage = targetIndex,
         pageCount = { if (hasQueue) queue.size else 1 }
@@ -410,11 +647,12 @@ fun FocusScreen(
     }
 
     val currentStyleMeta = FocusStyleList[stylePagerState.currentPage]
+    val containerBg = resolveCustomBg(customConfig) ?: currentStyleMeta.bgColor
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(currentStyleMeta.bgColor)
+            .background(containerBg)
     ) {
         VerticalPager(
             state = stylePagerState,
@@ -438,10 +676,10 @@ fun FocusScreen(
                     FocusStyleContent(
                         styleIndex = styleIdx,
                         data = data,
+                        config = customConfig,
                         bottomPadding = bottomPadding
                     )
 
-                    // 如果用户左右滑到了非当前日程，底部留一个轻量按钮可提前开始
                     if (hasQueue && scheduleIdx in queue.indices) {
                         val task = queue[scheduleIdx]
                         val isThisActive = timerState.isRunning && timerState.taskId == task.id
@@ -468,11 +706,7 @@ fun FocusScreen(
                                     .clickable { onReturnAuto() }
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
-                                Text(
-                                    "恢复日历",
-                                    color = InkBlack,
-                                    fontSize = 13.sp
-                                )
+                                Text("恢复日历", color = InkBlack, fontSize = 13.sp)
                             }
                         }
                     }
@@ -480,7 +714,7 @@ fun FocusScreen(
             }
         }
 
-        // 左上角：规格标签，切换时显示 2 秒后自动淡出隐藏
+        // 左上角：规格标签，显示 2 秒自动淡出
         AnimatedVisibility(
             visible = showStyleBadge,
             enter = fadeIn(),
@@ -504,7 +738,6 @@ fun FocusScreen(
             }
         }
 
-        // 若左右滑到其他日程，顶部居中显示小胶囊一键回到当前执行日程
         if (hasQueue && schedulePagerState.currentPage != targetIndex && targetIndex in queue.indices) {
             Box(
                 modifier = Modifier
@@ -538,7 +771,6 @@ private fun buildDisplayData(
     isLandscape: Boolean,
     dockVisible: Boolean
 ): FocusDisplayData {
-    // 手动临时任务且不在日历队列里
     if (timerState.isManualMode && timerState.currentIndex !in queue.indices) {
         val mins = (timerState.totalSeconds / 60).coerceAtLeast(1)
         return FocusDisplayData(
@@ -558,7 +790,7 @@ private fun buildDisplayData(
     if (queue.isEmpty() || scheduleIdx !in queue.indices) {
         return FocusDisplayData(
             title = "暂无日程",
-            timeRangeLine = "等待谷歌日历同步",
+            timeRangeLine = "等待日历自动同步",
             countdownText = "00:00",
             progress = 0f,
             showProgress = false,
@@ -644,7 +876,7 @@ fun CalendarScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("需要日历权限以实时同步谷歌/系统日程", color = InkBlack, fontSize = 15.sp)
+                    Text("需要日历权限以实时同步系统/谷歌日程", color = InkBlack, fontSize = 15.sp)
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
                         onClick = onRequestPermission,
@@ -665,7 +897,7 @@ fun CalendarScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "今天暂无谷歌/系统日历日程\n在日历 App 新建日程后会自动同步到这里",
+                    "今天暂无日历日程\n在日历 App 新建日程后会自动同步到这里",
                     color = SubGray,
                     fontSize = 14.sp,
                     textAlign = TextAlign.Center
@@ -815,6 +1047,7 @@ fun TodoScreen(
 fun BottomCapsuleBar(
     selectedTab: Int,
     onSelect: (Int) -> Unit,
+    onEditClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -823,7 +1056,7 @@ fun BottomCapsuleBar(
             .clip(RoundedCornerShape(50))
             .background(BgWhite)
             .padding(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TabPill(selected = selectedTab == 0, onClick = { onSelect(0) }) {
@@ -834,6 +1067,9 @@ fun BottomCapsuleBar(
         }
         TabPill(selected = selectedTab == 2, onClick = { onSelect(2) }) {
             FocusRingIcon(active = selectedTab == 2)
+        }
+        TabPill(selected = false, onClick = onEditClick) {
+            EditSlidersIcon()
         }
     }
 }
@@ -846,7 +1082,7 @@ private fun TabPill(
 ) {
     Box(
         modifier = Modifier
-            .width(74.dp)
+            .width(64.dp)
             .height(46.dp)
             .clip(RoundedCornerShape(50))
             .background(if (selected) PillSelected else Color.Transparent)
@@ -854,6 +1090,23 @@ private fun TabPill(
         contentAlignment = Alignment.Center
     ) {
         content()
+    }
+}
+
+@Composable
+private fun EditSlidersIcon() {
+    val c = Color(0xFF5A5A60)
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val stroke = 2.dp.toPx()
+        val y1 = size.height * 0.25f
+        val y2 = size.height * 0.50f
+        val y3 = size.height * 0.75f
+        drawLine(c, Offset(2.dp.toPx(), y1), Offset(size.width - 2.dp.toPx(), y1), stroke, StrokeCap.Round)
+        drawLine(c, Offset(2.dp.toPx(), y2), Offset(size.width - 2.dp.toPx(), y2), stroke, StrokeCap.Round)
+        drawLine(c, Offset(2.dp.toPx(), y3), Offset(size.width - 2.dp.toPx(), y3), stroke, StrokeCap.Round)
+        drawCircle(c, radius = 2.8.dp.toPx(), center = Offset(size.width * 0.35f, y1))
+        drawCircle(c, radius = 2.8.dp.toPx(), center = Offset(size.width * 0.68f, y2))
+        drawCircle(c, radius = 2.8.dp.toPx(), center = Offset(size.width * 0.42f, y3))
     }
 }
 

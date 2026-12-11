@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -33,6 +34,49 @@ data class StyleMeta(
     val badgeBg: Color,
     val badgeFg: Color
 )
+
+data class SwatchColor(
+    val name: String,
+    val color: Color
+)
+
+// 10 种高对比度文字/主色
+val CustomFgPalette = listOf(
+    SwatchColor("极黑", Color(0xFF111111)),
+    SwatchColor("深咖", Color(0xFF24160D)),
+    SwatchColor("烘焙棕", Color(0xFF6B3E1D)),
+    SwatchColor("朱砂红", Color(0xFFC93B2B)),
+    SwatchColor("博朗橙", Color(0xFFD95304)),
+    SwatchColor("森林绿", Color(0xFF1B5E3A)),
+    SwatchColor("藏青蓝", Color(0xFF1D3E8A)),
+    SwatchColor("薰衣草", Color(0xFF6D52E8)),
+    SwatchColor("石墨灰", Color(0xFF3F434A)),
+    SwatchColor("纯白", Color(0xFFFFFFFF))
+)
+
+// 10 种高对比度日间背景色（白 / 暖纸 / 咖啡 / 护眼浅色系）
+val CustomBgPalette = listOf(
+    SwatchColor("纯白", Color(0xFFFFFFFF)),
+    SwatchColor("暖纸白", Color(0xFFFAF7F2)),
+    SwatchColor("奶杏白", Color(0xFFFFF5E8)),
+    SwatchColor("淡拿铁", Color(0xFFF3E6D6)),
+    SwatchColor("经典咖啡", Color(0xFFE6D2BA)),
+    SwatchColor("焦糖卡其", Color(0xFFD6BA98)),
+    SwatchColor("浅灰纸", Color(0xFFEEEEF2)),
+    SwatchColor("薄荷绿", Color(0xFFEBF4EC)),
+    SwatchColor("晴空蓝", Color(0xFFECF3FA)),
+    SwatchColor("浅薰衣草", Color(0xFFF2EEFC))
+)
+
+fun resolveCustomFg(config: FocusCustomConfig): Color? {
+    val idx = config.fgColorIndex - 1
+    return CustomFgPalette.getOrNull(idx)?.color
+}
+
+fun resolveCustomBg(config: FocusCustomConfig): Color? {
+    val idx = config.bgColorIndex - 1
+    return CustomBgPalette.getOrNull(idx)?.color
+}
 
 val FocusStyleList = listOf(
     StyleMeta("规格 1 · 经典三栏", Color(0xFFFFFFFF), Color(0x18141414), Color(0xFF141414)),
@@ -61,20 +105,44 @@ data class FocusDisplayData(
 fun FocusStyleContent(
     styleIndex: Int,
     data: FocusDisplayData,
+    config: FocusCustomConfig,
     bottomPadding: Dp
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = if (data.showProgress) data.progress else 0f,
         label = "styleProg_$styleIndex"
     )
-    when (styleIndex) {
-        0 -> Style1ClassicTriColumn(data, animatedProgress, bottomPadding)
-        1 -> Style2WhiteGiantPoster(data, animatedProgress, bottomPadding)
-        2 -> Style3LatteGiantPoster(data, animatedProgress, bottomPadding)
-        3 -> Style4BraunMinimal(data, animatedProgress, bottomPadding)
-        4 -> Style5WhiteFlipClock(data, animatedProgress, bottomPadding)
-        5 -> Style6TimeTimerPie(data, animatedProgress, bottomPadding)
-        else -> Style7CoffeeDualCards(data, animatedProgress, bottomPadding)
+    val customBg = resolveCustomBg(config)
+    val customFg = resolveCustomFg(config)
+    val resolvedBg = customBg ?: FocusStyleList[styleIndex].bgColor
+    val scale = config.scalePercent.coerceIn(50, 150) / 100f
+
+    // 背景铺满全屏不随缩放留白边，前景内容按精确百分比缩放并按 XY 平移
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(resolvedBg)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = config.offsetX.dp.toPx()
+                    translationY = config.offsetY.dp.toPx()
+                }
+        ) {
+            when (styleIndex) {
+                0 -> Style1ClassicTriColumn(data, animatedProgress, bottomPadding, customFg)
+                1 -> Style2WhiteGiantPoster(data, animatedProgress, bottomPadding, customFg)
+                2 -> Style3LatteGiantPoster(data, animatedProgress, bottomPadding, customFg)
+                3 -> Style4BraunMinimal(data, animatedProgress, bottomPadding, customFg)
+                4 -> Style5WhiteFlipClock(data, animatedProgress, bottomPadding, customFg)
+                5 -> Style6TimeTimerPie(data, animatedProgress, bottomPadding, customFg)
+                else -> Style7CoffeeDualCards(data, animatedProgress, bottomPadding, customFg)
+            }
+        }
     }
 }
 
@@ -170,21 +238,22 @@ private fun StackedThreeLineClock(
     }
 }
 
-// ==================== 规格 1：经典三栏（白底 + 左三段时钟 + 中大圆环 + 下大字时间段 + 右大字任务名） ====================
+// ==================== 规格 1：经典三栏 ====================
 @Composable
 private fun Style1ClassicTriColumn(
     data: FocusDisplayData,
     animatedProgress: Float,
-    bottomPadding: Dp
+    bottomPadding: Dp,
+    customFg: Color?
 ) {
-    val ink = Color(0xFF121214)
-    val sub = Color(0xFF3A3A42)
+    val ink = customFg ?: Color(0xFF121214)
+    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF3A3A42)
+    val accent = customFg ?: Color(0xFF7B61FF)
 
     if (data.isLandscape) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.White)
                 .padding(horizontal = 24.dp)
                 .padding(bottom = bottomPadding),
             verticalAlignment = Alignment.CenterVertically
@@ -202,8 +271,8 @@ private fun Style1ClassicTriColumn(
                 RingWidget(
                     ringSize = if (data.dockVisible) 232.dp else 274.dp,
                     strokeDp = 32.dp,
-                    trackColor = Color(0xFFECE9FB),
-                    progressColor = Color(0xFF7B61FF),
+                    trackColor = accent.copy(alpha = 0.16f),
+                    progressColor = accent,
                     centerFill = Color(0xFFFDF0DF),
                     progress = animatedProgress,
                     showProgress = data.showProgress,
@@ -243,7 +312,6 @@ private fun Style1ClassicTriColumn(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.White)
                 .padding(horizontal = 24.dp)
                 .padding(bottom = bottomPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -262,8 +330,8 @@ private fun Style1ClassicTriColumn(
             RingWidget(
                 ringSize = 300.dp,
                 strokeDp = 36.dp,
-                trackColor = Color(0xFFECE9FB),
-                progressColor = Color(0xFF7B61FF),
+                trackColor = accent.copy(alpha = 0.16f),
+                progressColor = accent,
                 centerFill = Color(0xFFFDF0DF),
                 progress = animatedProgress,
                 showProgress = data.showProgress,
@@ -283,13 +351,12 @@ private fun Style1ClassicTriColumn(
     }
 }
 
-// ==================== 规格 2 & 规格 3 共用巨字海报模板（白底高对比 / 拿铁咖啡高对比） ====================
+// ==================== 规格 2 & 3：巨字海报模板 ====================
 @Composable
 private fun GiantPosterLayout(
     data: FocusDisplayData,
     animatedProgress: Float,
     bottomPadding: Dp,
-    bgColor: Color,
     inkColor: Color,
     subColor: Color,
     barTrack: Color,
@@ -299,7 +366,6 @@ private fun GiantPosterLayout(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(bgColor)
                 .padding(horizontal = 42.dp)
                 .padding(bottom = bottomPadding),
             verticalAlignment = Alignment.CenterVertically
@@ -372,7 +438,6 @@ private fun GiantPosterLayout(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(bgColor)
                 .padding(horizontal = 28.dp)
                 .padding(bottom = bottomPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -427,17 +492,19 @@ private fun GiantPosterLayout(
 private fun Style2WhiteGiantPoster(
     data: FocusDisplayData,
     animatedProgress: Float,
-    bottomPadding: Dp
+    bottomPadding: Dp,
+    customFg: Color?
 ) {
+    val ink = customFg ?: Color(0xFF0D0D10)
+    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF3E3E48)
     GiantPosterLayout(
         data = data,
         animatedProgress = animatedProgress,
         bottomPadding = bottomPadding,
-        bgColor = Color(0xFFFFFFFF),
-        inkColor = Color(0xFF0D0D10),
-        subColor = Color(0xFF3E3E48),
-        barTrack = Color(0xFFE7E8EE),
-        barFill = Color(0xFF0D0D10)
+        inkColor = ink,
+        subColor = sub,
+        barTrack = ink.copy(alpha = 0.14f),
+        barFill = ink
     )
 }
 
@@ -445,42 +512,44 @@ private fun Style2WhiteGiantPoster(
 private fun Style3LatteGiantPoster(
     data: FocusDisplayData,
     animatedProgress: Float,
-    bottomPadding: Dp
+    bottomPadding: Dp,
+    customFg: Color?
 ) {
+    val ink = customFg ?: Color(0xFF23150C)
+    val sub = customFg?.copy(alpha = 0.8f) ?: Color(0xFF5A3B24)
+    val fill = customFg ?: Color(0xFF6B3E1D)
     GiantPosterLayout(
         data = data,
         animatedProgress = animatedProgress,
         bottomPadding = bottomPadding,
-        bgColor = Color(0xFFEDE0D0),
-        inkColor = Color(0xFF23150C),
-        subColor = Color(0xFF5A3B24),
-        barTrack = Color(0xFFD8C4AC),
-        barFill = Color(0xFF6B3E1D)
+        inkColor = ink,
+        subColor = sub,
+        barTrack = fill.copy(alpha = 0.18f),
+        barFill = fill
     )
 }
 
-// ==================== 规格 4：博朗 / MUJI 工业风（白底黑字 + 标志性橙色高亮进度条） ====================
+// ==================== 规格 4：博朗 / MUJI 工业风 ====================
 @Composable
 private fun Style4BraunMinimal(
     data: FocusDisplayData,
     animatedProgress: Float,
-    bottomPadding: Dp
+    bottomPadding: Dp,
+    customFg: Color?
 ) {
-    val bg = Color(0xFFF7F7F4)
-    val ink = Color(0xFF111111)
-    val braunOrange = Color(0xFFE85D04)
-    val lineColor = Color(0xFFD8D8D2)
+    val ink = customFg ?: Color(0xFF111111)
+    val sub = customFg?.copy(alpha = 0.76f) ?: Color(0xFF454545)
+    val braunOrange = customFg ?: Color(0xFFE85D04)
+    val lineColor = ink.copy(alpha = 0.18f)
 
     if (data.isLandscape) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(bg)
                 .padding(horizontal = 38.dp, vertical = 22.dp)
                 .padding(bottom = bottomPadding),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 顶部信息栏：任务大名 + 实时时间
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -505,7 +574,6 @@ private fun Style4BraunMinimal(
 
             Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(lineColor))
 
-            // 中间巨幅倒计时
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -523,19 +591,18 @@ private fun Style4BraunMinimal(
                     text = data.timeRangeLine,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF454545),
+                    color = sub,
                     modifier = Modifier.padding(bottom = 14.dp),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
 
-            // 博朗标志性橙色粗进度条
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(18.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFFE3E3DC))
+                    .background(ink.copy(alpha = 0.12f))
             ) {
                 Box(
                     modifier = Modifier
@@ -550,7 +617,6 @@ private fun Style4BraunMinimal(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(bg)
                 .padding(horizontal = 26.dp, vertical = 32.dp)
                 .padding(bottom = bottomPadding),
             horizontalAlignment = Alignment.Start,
@@ -560,7 +626,7 @@ private fun Style4BraunMinimal(
                 text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                 fontSize = 46.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF454545),
+                color = sub,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -581,7 +647,7 @@ private fun Style4BraunMinimal(
                     .fillMaxWidth()
                     .height(18.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFFE3E3DC))
+                    .background(ink.copy(alpha = 0.12f))
             ) {
                 Box(
                     modifier = Modifier
@@ -596,16 +662,16 @@ private fun Style4BraunMinimal(
                 text = data.timeRangeLine,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF454545),
+                color = sub,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
         }
     }
 }
 
-// ==================== 规格 5：白底翻页时钟（酷安 / Zen Flip 最火浅色款） ====================
+// ==================== 规格 5：白底翻页时钟 ====================
 @Composable
-private fun LightFlipCard(text: String, widthDp: Dp, heightDp: Dp, fontSize: TextUnit) {
+private fun LightFlipCard(text: String, widthDp: Dp, heightDp: Dp, fontSize: TextUnit, textColor: Color) {
     Box(
         modifier = Modifier
             .width(widthDp)
@@ -619,7 +685,7 @@ private fun LightFlipCard(text: String, widthDp: Dp, heightDp: Dp, fontSize: Tex
             text = text,
             fontSize = fontSize,
             fontWeight = FontWeight.Black,
-            color = Color(0xFF141414),
+            color = textColor,
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
         )
         Box(
@@ -635,16 +701,16 @@ private fun LightFlipCard(text: String, widthDp: Dp, heightDp: Dp, fontSize: Tex
 private fun Style5WhiteFlipClock(
     data: FocusDisplayData,
     animatedProgress: Float,
-    bottomPadding: Dp
+    bottomPadding: Dp,
+    customFg: Color?
 ) {
-    val bg = Color(0xFFF3EFE8)
-    val ink = Color(0xFF181614)
-    val sub = Color(0xFF524B42)
+    val ink = customFg ?: Color(0xFF181614)
+    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF524B42)
+    val accent = customFg ?: Color(0xFF8C4A22)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(bg)
             .padding(horizontal = 28.dp)
             .padding(bottom = bottomPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -657,9 +723,9 @@ private fun Style5WhiteFlipClock(
             val w = if (data.isLandscape) 152.dp else 104.dp
             val h = if (data.isLandscape) 148.dp else 116.dp
             val fs = if (data.isLandscape) 86.sp else 58.sp
-            LightFlipCard(data.clockHour, w, h, fs)
-            LightFlipCard(data.clockMinute, w, h, fs)
-            LightFlipCard(data.clockSecond, w, h, fs)
+            LightFlipCard(data.clockHour, w, h, fs, ink)
+            LightFlipCard(data.clockMinute, w, h, fs, ink)
+            LightFlipCard(data.clockSecond, w, h, fs, ink)
         }
 
         Spacer(modifier = Modifier.height(if (data.isLandscape) 20.dp else 28.dp))
@@ -669,7 +735,7 @@ private fun Style5WhiteFlipClock(
                 .fillMaxWidth(if (data.isLandscape) 0.74f else 0.92f)
                 .height(14.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color(0xFFDFD8CC))
+                .background(ink.copy(alpha = 0.14f))
         ) {
             Box(
                 modifier = Modifier
@@ -692,7 +758,7 @@ private fun Style5WhiteFlipClock(
                     text = data.countdownText,
                     fontSize = 52.sp,
                     fontWeight = FontWeight.Black,
-                    color = Color(0xFF8C4A22),
+                    color = accent,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Text(
@@ -710,7 +776,7 @@ private fun Style5WhiteFlipClock(
                 text = data.countdownText,
                 fontSize = 66.sp,
                 fontWeight = FontWeight.Black,
-                color = Color(0xFF8C4A22),
+                color = accent,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -725,30 +791,30 @@ private fun Style5WhiteFlipClock(
     }
 }
 
-// ==================== 规格 6：实体红盘计时器（经典 Time Timer 可视化扇形圆盘） ====================
+// ==================== 规格 6：实体红盘计时器 ====================
 @Composable
 private fun TimeTimerDial(
     dialSize: Dp,
     progress: Float,
-    showProgress: Boolean
+    showProgress: Boolean,
+    pieColor: Color,
+    borderColor: Color
 ) {
     Canvas(modifier = Modifier.size(dialSize)) {
         val radius = size.minDimension / 2f
         val center = Offset(size.width / 2f, size.height / 2f)
-        // 外框底盘
         drawCircle(color = Color(0xFFF3F3F0), radius = radius, center = center)
         drawCircle(
-            color = Color(0xFF181818),
+            color = borderColor,
             radius = radius - 3.dp.toPx(),
             center = center,
             style = Stroke(width = 4.dp.toPx())
         )
-        // 红色可视化扇形（一眼看出还剩多少比例）
         val sweep = if (showProgress) 360f * progress.coerceIn(0f, 1f) else 0f
         if (sweep > 0f) {
             val pad = 16.dp.toPx()
             drawArc(
-                color = Color(0xFFD94832),
+                color = pieColor,
                 startAngle = -90f,
                 sweepAngle = sweep,
                 useCenter = true,
@@ -756,10 +822,9 @@ private fun TimeTimerDial(
                 size = Size(size.width - pad * 2, size.height - pad * 2)
             )
         }
-        // 中心白色圆轴
         drawCircle(color = Color.White, radius = radius * 0.22f, center = center)
         drawCircle(
-            color = Color(0xFF181818),
+            color = borderColor,
             radius = radius * 0.22f,
             center = center,
             style = Stroke(width = 3.dp.toPx())
@@ -771,16 +836,17 @@ private fun TimeTimerDial(
 private fun Style6TimeTimerPie(
     data: FocusDisplayData,
     animatedProgress: Float,
-    bottomPadding: Dp
+    bottomPadding: Dp,
+    customFg: Color?
 ) {
-    val ink = Color(0xFF141414)
-    val sub = Color(0xFF45454C)
+    val ink = customFg ?: Color(0xFF141414)
+    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF45454C)
+    val pie = customFg ?: Color(0xFFD94832)
 
     if (data.isLandscape) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.White)
                 .padding(horizontal = 36.dp)
                 .padding(bottom = bottomPadding),
             verticalAlignment = Alignment.CenterVertically,
@@ -789,7 +855,9 @@ private fun Style6TimeTimerPie(
             TimeTimerDial(
                 dialSize = if (data.dockVisible) 244.dp else 284.dp,
                 progress = animatedProgress,
-                showProgress = data.showProgress
+                showProgress = data.showProgress,
+                pieColor = pie,
+                borderColor = ink
             )
             Column(
                 horizontalAlignment = Alignment.Start,
@@ -809,7 +877,7 @@ private fun Style6TimeTimerPie(
                     text = data.countdownText,
                     fontSize = 96.sp,
                     fontWeight = FontWeight.Black,
-                    color = Color(0xFFD94832),
+                    color = pie,
                     lineHeight = 96.sp,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
@@ -835,7 +903,6 @@ private fun Style6TimeTimerPie(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.White)
                 .padding(horizontal = 24.dp)
                 .padding(bottom = bottomPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -851,13 +918,19 @@ private fun Style6TimeTimerPie(
             Spacer(modifier = Modifier.height(10.dp))
             Text(text = data.title, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = ink)
             Spacer(modifier = Modifier.height(22.dp))
-            TimeTimerDial(dialSize = 264.dp, progress = animatedProgress, showProgress = data.showProgress)
+            TimeTimerDial(
+                dialSize = 264.dp,
+                progress = animatedProgress,
+                showProgress = data.showProgress,
+                pieColor = pie,
+                borderColor = ink
+            )
             Spacer(modifier = Modifier.height(18.dp))
             Text(
                 text = data.countdownText,
                 fontSize = 72.sp,
                 fontWeight = FontWeight.Black,
-                color = Color(0xFFD94832),
+                color = pie,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -872,24 +945,23 @@ private fun Style6TimeTimerPie(
     }
 }
 
-// ==================== 规格 7：焦糖咖啡双卡（温暖日间护眼高对比） ====================
+// ==================== 规格 7：焦糖咖啡双卡 ====================
 @Composable
 private fun Style7CoffeeDualCards(
     data: FocusDisplayData,
     animatedProgress: Float,
-    bottomPadding: Dp
+    bottomPadding: Dp,
+    customFg: Color?
 ) {
-    val bg = Color(0xFFE7D7C3)
     val card = Color(0xFFFDF9F3)
-    val espresso = Color(0xFF24160D)
-    val roast = Color(0xFF7B4B27)
-    val sub = Color(0xFF5D402B)
+    val espresso = customFg ?: Color(0xFF24160D)
+    val roast = customFg ?: Color(0xFF7B4B27)
+    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF5D402B)
 
     if (data.isLandscape) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(bg)
                 .padding(horizontal = 24.dp, vertical = 18.dp)
                 .padding(bottom = bottomPadding),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -938,7 +1010,7 @@ private fun Style7CoffeeDualCards(
                 RingWidget(
                     ringSize = if (data.dockVisible) 196.dp else 228.dp,
                     strokeDp = 26.dp,
-                    trackColor = Color(0xFFEBDDD0),
+                    trackColor = roast.copy(alpha = 0.16f),
                     progressColor = roast,
                     centerFill = Color(0xFFF8F1E7),
                     progress = animatedProgress,
@@ -961,7 +1033,6 @@ private fun Style7CoffeeDualCards(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(bg)
                 .padding(horizontal = 20.dp, vertical = 20.dp)
                 .padding(bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -998,7 +1069,7 @@ private fun Style7CoffeeDualCards(
                 RingWidget(
                     ringSize = 250.dp,
                     strokeDp = 28.dp,
-                    trackColor = Color(0xFFEBDDD0),
+                    trackColor = roast.copy(alpha = 0.16f),
                     progressColor = roast,
                     centerFill = Color(0xFFF8F1E7),
                     progress = animatedProgress,

@@ -29,6 +29,14 @@ data class QueuedTask(
     val accentColor: Int = 0xFF9B8AFB.toInt()
 )
 
+data class FocusCustomConfig(
+    val scalePercent: Int = 100,
+    val offsetX: Int = 0,
+    val offsetY: Int = 0,
+    val fgColorIndex: Int = 0,
+    val bgColorIndex: Int = 0
+)
+
 data class TimerState(
     val isManualMode: Boolean = false,
     val isAutoPilotOn: Boolean = true,
