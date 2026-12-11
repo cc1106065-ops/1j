@@ -492,8 +492,7 @@ fun CalendarScreen(
                     .padding(28.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("今天暂无谷歌/系统日历日程
-在日历 App 新建日程后会自动同步到这里", color = SubGray, fontSize = 14.sp)
+                Text("今天暂无谷歌/系统日历日程\n在日历 App 新建日程后会自动同步到这里", color = SubGray, fontSize = 14.sp)
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
