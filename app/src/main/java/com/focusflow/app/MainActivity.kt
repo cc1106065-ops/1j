@@ -20,6 +20,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -38,11 +41,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,7 +69,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 实时监听系统/谷歌日历数据库变更，自动刷新
         calendarObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
                 calendarVersion.intValue++
@@ -111,11 +115,25 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun CalendarTask.toQueuedTask(timeFmt: SimpleDateFormat): QueuedTask {
+    val startStr = timeFmt.format(Date(startMillis))
+    val endStr = timeFmt.format(Date(endMillis))
+    val sec = ((endMillis - startMillis) / 1000L).toInt().coerceAtLeast(60)
+    return QueuedTask(
+        id = id,
+        title = title,
+        timeRange = "$startStr - $endStr",
+        durationSeconds = sec,
+        accentColor = color
+    )
+}
+
 @Composable
 fun FocusFlowApp(calendarRefreshTick: Int) {
     val context = LocalContext.current
-    var selectedTab by remember { mutableIntStateOf(2) } // 0=待办, 1=日历, 2=专注(默认首页)
+    var selectedTab by remember { mutableIntStateOf(2) }
     val timerState by TimerRepository.state.collectAsState()
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     var hasCalendarPerm by remember {
         mutableStateOf(
@@ -138,7 +156,6 @@ fun FocusFlowApp(calendarRefreshTick: Int) {
         }
     }
 
-    // 首次进入自动申请日历与通知权限
     LaunchedEffect(Unit) {
         val needed = mutableListOf<String>()
         if (!hasCalendarPerm) needed.add(Manifest.permission.READ_CALENDAR)
@@ -153,18 +170,14 @@ fun FocusFlowApp(calendarRefreshTick: Int) {
         }
     }
 
-    // 日历变动或回到前台时自动拉取今日谷歌/系统日历日程
     LaunchedEffect(hasCalendarPerm, calendarRefreshTick) {
         if (hasCalendarPerm) {
             calendarEvents = CalendarHelper.loadTodayEvents(context)
         }
     }
 
-    // 查找当前时间段正在进行的日历日程，用于自动填入专注页
-    val now = System.currentTimeMillis()
-    val activeCalendarEvent = remember(calendarEvents, now) {
-        calendarEvents.firstOrNull { now in it.startMillis..it.endMillis }
-            ?: calendarEvents.firstOrNull { it.startMillis > now }
+    val calendarQueue = remember(calendarEvents) {
+        calendarEvents.map { it.toQueuedTask(timeFmt) }
     }
 
     Box(
@@ -201,26 +214,27 @@ fun FocusFlowApp(calendarRefreshTick: Int) {
                     if (hasCalendarPerm) calendarEvents = CalendarHelper.loadTodayEvents(context)
                 },
                 onStartEvent = { ev ->
-                    val remainSec = if (System.currentTimeMillis() in ev.startMillis..ev.endMillis) {
-                        ((ev.endMillis - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(60)
+                    val idx = calendarQueue.indexOfFirst { it.id == ev.id }.coerceAtLeast(0)
+                    if (calendarQueue.isNotEmpty()) {
+                        FocusTimerService.startQueue(context, calendarQueue, idx)
                     } else {
-                        ev.durationMinutes * 60
+                        FocusTimerService.startFocus(
+                            context,
+                            ev.title,
+                            ev.durationMinutes * 60,
+                            "${timeFmt.format(Date(ev.startMillis))} - ${timeFmt.format(Date(ev.endMillis))}"
+                        )
                     }
-                    FocusTimerService.startFocus(context, ev.title, remainSec)
                     selectedTab = 2
                 }
             )
             else -> FocusScreen(
                 timerState = timerState,
-                suggestedEvent = activeCalendarEvent,
+                calendarQueue = calendarQueue,
+                calendarEvents = calendarEvents,
                 onNewTask = { showNewTaskDialog = true },
-                onStartSuggested = { ev ->
-                    val remainSec = if (System.currentTimeMillis() in ev.startMillis..ev.endMillis) {
-                        ((ev.endMillis - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(60)
-                    } else {
-                        ev.durationMinutes * 60
-                    }
-                    FocusTimerService.startFocus(context, ev.title, remainSec)
+                onStartQueueAt = { queue, index ->
+                    FocusTimerService.startQueue(context, queue, index)
                 },
                 onPauseResume = {
                     if (timerState.isRunning) {
@@ -229,13 +243,18 @@ fun FocusFlowApp(calendarRefreshTick: Int) {
                         FocusTimerService.sendAction(context, FocusTimerService.ACTION_RESUME)
                     }
                 },
+                onNextNow = {
+                    FocusTimerService.sendAction(context, FocusTimerService.ACTION_NEXT)
+                },
                 onStop = {
                     FocusTimerService.sendAction(context, FocusTimerService.ACTION_STOP)
+                },
+                onToggleAutoAdvance = { enabled ->
+                    TimerRepository.setAutoAdvance(enabled)
                 }
             )
         }
 
-        // 底部极简悬浮胶囊导航栏（1:1 复刻截图样式，移除冗余 AI 球）
         BottomCapsuleBar(
             selectedTab = selectedTab,
             onSelect = { selectedTab = it },
@@ -269,21 +288,313 @@ fun FocusFlowApp(calendarRefreshTick: Int) {
 @Composable
 fun FocusScreen(
     timerState: TimerState,
-    suggestedEvent: CalendarTask?,
+    calendarQueue: List<QueuedTask>,
+    calendarEvents: List<CalendarTask>,
     onNewTask: () -> Unit,
-    onStartSuggested: (CalendarTask) -> Unit,
+    onStartQueueAt: (List<QueuedTask>, Int) -> Unit,
     onPauseResume: () -> Unit,
-    onStop: () -> Unit
+    onNextNow: () -> Unit,
+    onStop: () -> Unit,
+    onToggleAutoAdvance: (Boolean) -> Unit
 ) {
     val hasActive = timerState.totalSeconds > 0
-    val animatedProgress by animateFloatAsState(
-        targetValue = if (hasActive) timerState.progress else 0f,
-        label = "ringProgress"
-    )
-    val displaySec = if (hasActive) timerState.remainingSeconds else 0
-    val timeString = String.format("%02d:%02d", displaySec / 60, displaySec % 60)
-    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val displayQueue = remember(timerState.queue, calendarQueue, hasActive) {
+        when {
+            hasActive && timerState.queue.isNotEmpty() -> timerState.queue
+            calendarQueue.isNotEmpty() -> calendarQueue
+            else -> emptyList()
+        }
+    }
 
+    if (displayQueue.isEmpty()) {
+        EmptyFocusContent(onNewTask = onNewTask)
+        return
+    }
+
+    val initialIdx = remember(displayQueue, calendarEvents, timerState.currentIndex, hasActive) {
+        if (hasActive && timerState.currentIndex in displayQueue.indices) {
+            timerState.currentIndex
+        } else {
+            val now = System.currentTimeMillis()
+            val hit = calendarEvents.indexOfFirst { now in it.startMillis..it.endMillis }
+            if (hit in displayQueue.indices) {
+                hit
+            } else {
+                val upcoming = calendarEvents.indexOfFirst { it.startMillis > now }
+                if (upcoming in displayQueue.indices) upcoming else 0
+            }
+        }
+    }
+
+    val pagerState = rememberPagerState(
+        initialPage = initialIdx.coerceIn(0, displayQueue.lastIndex),
+        pageCount = { displayQueue.size }
+    )
+    val coroutineScope = rememberCoroutineScope()
+
+    // 自动连播切到下一个任务时，页面自动滑到新任务
+    LaunchedEffect(timerState.taskId, timerState.currentIndex, displayQueue.size) {
+        if (hasActive && timerState.currentIndex in displayQueue.indices) {
+            if (pagerState.currentPage != timerState.currentIndex) {
+                pagerState.animateScrollToPage(timerState.currentIndex)
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 94.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        // 顶部状态条：如果正在后台跑别的任务而用户滑到了预览页，点此一键回去
+        if (hasActive && pagerState.currentPage != timerState.currentIndex && timerState.currentIndex in displayQueue.indices) {
+            val runSec = timerState.remainingSeconds
+            val runStr = String.format(Locale.getDefault(), "%02d:%02d", runSec / 60, runSec % 60)
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(LavenderTrack)
+                    .clickable {
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(timerState.currentIndex)
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = "进行中：${timerState.taskTitle} ($runStr) · 点此返回",
+                    fontSize = 13.sp,
+                    color = LavenderProgress,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        // 左右滑动切换任务（支持提前滑到下一个任务做好准备）
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth()
+        ) { page ->
+            val task = displayQueue[page]
+            val isThisActive = hasActive && timerState.taskId == task.id
+            val animatedProgress by animateFloatAsState(
+                targetValue = if (isThisActive) timerState.progress else 1f,
+                label = "ringProgress_$page"
+            )
+            val displaySec = if (isThisActive) timerState.remainingSeconds else task.durationSeconds
+            val timeString = String.format(Locale.getDefault(), "%02d:%02d", displaySec / 60, displaySec % 60)
+            val mins = (task.durationSeconds / 60).coerceAtLeast(1)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "专注",
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = InkBlack
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = if (isThisActive && timerState.isFinished) "${task.title} · 已完成" else task.title,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = InkBlack,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // 明确显示几点到几点 + 时长 + 队列进度
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CardBg)
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "${task.timeRange} · ${mins}分钟 · ${page + 1}/${displayQueue.size}",
+                        fontSize = 13.sp,
+                        color = SubGray
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                Box(
+                    modifier = Modifier.size(252.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 34.dp.toPx()
+                        val diameter = size.minDimension - strokePx
+                        val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+
+                        drawArc(
+                            color = LavenderTrack,
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = Size(diameter, diameter),
+                            style = Stroke(width = strokePx)
+                        )
+                        if (isThisActive && animatedProgress > 0f) {
+                            drawArc(
+                                color = LavenderProgress,
+                                startAngle = -90f,
+                                sweepAngle = 360f * animatedProgress,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = Size(diameter, diameter),
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                        }
+                        drawCircle(
+                            color = PeachCenter,
+                            radius = (diameter - strokePx) / 2f
+                        )
+                    }
+                    if (!isThisActive) {
+                        Text(
+                            text = if (page > timerState.currentIndex && hasActive) "已准备好" else "待开始",
+                            fontSize = 14.sp,
+                            color = SubGray,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(26.dp))
+
+                Text(
+                    text = timeString,
+                    fontSize = 62.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Normal,
+                    color = InkBlack,
+                    letterSpacing = 2.sp
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                if (isThisActive) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (!timerState.isFinished) {
+                            Button(
+                                onClick = onPauseResume,
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(containerColor = InkBlack),
+                                contentPadding = PaddingValues(horizontal = 26.dp, vertical = 13.dp)
+                            ) {
+                                Text(if (timerState.isRunning) "暂停" else "继续", color = Color.White, fontSize = 15.sp)
+                            }
+                        }
+                        if (page + 1 < displayQueue.size && !timerState.isFinished) {
+                            OutlinedButton(
+                                onClick = onNextNow,
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp)
+                            ) {
+                                Text("下一个", color = InkBlack, fontSize = 15.sp)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onStop,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp)
+                        ) {
+                            Text(if (timerState.isFinished) "完成" else "结束", color = InkBlack, fontSize = 15.sp)
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = { onStartQueueAt(displayQueue, page) },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = InkBlack),
+                            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 13.dp)
+                        ) {
+                            Text(
+                                if (hasActive) "提前开始此任务" else "开始专注",
+                                color = Color.White,
+                                fontSize = 15.sp
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onNewTask,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 13.dp)
+                        ) {
+                            Text("新建任务", color = InkBlack, fontSize = 15.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        // 底部自动连播开关 + 下一个任务快速预览条
+        val nextPreview = displayQueue.getOrNull(pagerState.currentPage + 1)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (timerState.autoAdvance) LavenderTrack else CardBg)
+                    .clickable { onToggleAutoAdvance(!timerState.autoAdvance) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (timerState.autoAdvance) "自动连播：开" else "自动连播：关",
+                    fontSize = 12.sp,
+                    color = if (timerState.autoAdvance) LavenderProgress else SubGray,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            if (nextPreview != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CardBg)
+                        .clickable {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "下一个：${nextPreview.title} (${nextPreview.timeRange}) ›",
+                        fontSize = 12.sp,
+                        color = SubGray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyFocusContent(onNewTask: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -292,44 +603,15 @@ fun FocusScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(
-            text = "专注",
-            fontSize = 30.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = InkBlack
-        )
+        Text("专注", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = InkBlack)
         Spacer(modifier = Modifier.height(10.dp))
-
-        val subtitle = when {
-            hasActive && timerState.isFinished -> "${timerState.taskTitle} · 已完成"
-            hasActive -> timerState.taskTitle
-            suggestedEvent != null -> {
-                val range = "${timeFmt.format(Date(suggestedEvent.startMillis))}-${timeFmt.format(Date(suggestedEvent.endMillis))}"
-                "日历日程：${suggestedEvent.title} ($range)"
-            }
-            else -> "新建任务，开始专注"
-        }
-        Text(
-            text = subtitle,
-            fontSize = 16.sp,
-            color = SubGray,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
+        Text("新建任务，开始专注", fontSize = 16.sp, color = SubGray)
         Spacer(modifier = Modifier.height(40.dp))
-
-        // 标志性淡紫圆环 + 暖杏色内圆
-        Box(
-            modifier = Modifier.size(268.dp),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(modifier = Modifier.size(260.dp), contentAlignment = Alignment.Center) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val strokePx = 36.dp.toPx()
                 val diameter = size.minDimension - strokePx
                 val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-
-                // 外圈淡紫底轨
                 drawArc(
                     color = LavenderTrack,
                     startAngle = -90f,
@@ -339,88 +621,25 @@ fun FocusScreen(
                     size = Size(diameter, diameter),
                     style = Stroke(width = strokePx)
                 )
-                // 进度弧线
-                if (animatedProgress > 0f) {
-                    drawArc(
-                        color = LavenderProgress,
-                        startAngle = -90f,
-                        sweepAngle = 360f * animatedProgress,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = Size(diameter, diameter),
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                    )
-                }
-                // 中心暖杏色实心圆
-                drawCircle(
-                    color = PeachCenter,
-                    radius = (diameter - strokePx) / 2f
-                )
+                drawCircle(color = PeachCenter, radius = (diameter - strokePx) / 2f)
             }
         }
-
-        Spacer(modifier = Modifier.height(34.dp))
-
+        Spacer(modifier = Modifier.height(32.dp))
         Text(
-            text = timeString,
+            text = "00:00",
             fontSize = 64.sp,
             fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Normal,
             color = InkBlack,
             letterSpacing = 2.sp
         )
-
-        Spacer(modifier = Modifier.height(26.dp))
-
-        if (!hasActive) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (suggestedEvent != null) {
-                    Button(
-                        onClick = { onStartSuggested(suggestedEvent) },
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = InkBlack),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
-                    ) {
-                        Text("开始日历日程", color = Color.White, fontSize = 16.sp)
-                    }
-                    OutlinedButton(
-                        onClick = onNewTask,
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
-                    ) {
-                        Text("新建任务", color = InkBlack, fontSize = 15.sp)
-                    }
-                } else {
-                    Button(
-                        onClick = onNewTask,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = InkBlack),
-                        contentPadding = PaddingValues(horizontal = 32.dp, vertical = 14.dp)
-                    ) {
-                        Text("新建任务", color = Color.White, fontSize = 16.sp)
-                    }
-                }
-            }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (!timerState.isFinished) {
-                    Button(
-                        onClick = onPauseResume,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = InkBlack),
-                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp)
-                    ) {
-                        Text(if (timerState.isRunning) "暂停" else "继续", color = Color.White, fontSize = 16.sp)
-                    }
-                }
-                OutlinedButton(
-                    onClick = onStop,
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
-                ) {
-                    Text(if (timerState.isFinished) "完成" else "结束", color = InkBlack, fontSize = 16.sp)
-                }
-            }
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(
+            onClick = onNewTask,
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(containerColor = InkBlack),
+            contentPadding = PaddingValues(horizontal = 32.dp, vertical = 14.dp)
+        ) {
+            Text("新建任务", color = Color.White, fontSize = 16.sp)
         }
     }
 }
@@ -492,7 +711,12 @@ fun CalendarScreen(
                     .padding(28.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("今天暂无谷歌/系统日历日程\n在日历 App 新建日程后会自动同步到这里", color = SubGray, fontSize = 14.sp)
+                Text(
+                    "今天暂无谷歌/系统日历日程\n在日历 App 新建日程后会自动同步到这里",
+                    color = SubGray,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center
+                )
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -683,7 +907,7 @@ private fun TodoIcon(active: Boolean) {
     Canvas(modifier = Modifier.size(22.dp)) {
         drawRoundRect(
             color = c,
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()),
+            cornerRadius = CornerRadius(5.dp.toPx()),
             style = Stroke(width = 2.dp.toPx())
         )
         drawLine(c, Offset(size.width * 0.28f, size.height * 0.52f), Offset(size.width * 0.45f, size.height * 0.68f), 2.dp.toPx(), StrokeCap.Round)
@@ -698,7 +922,7 @@ private fun CalendarIcon(active: Boolean) {
         Canvas(modifier = Modifier.size(22.dp)) {
             drawRoundRect(
                 color = c,
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()),
+                cornerRadius = CornerRadius(5.dp.toPx()),
                 style = Stroke(width = 2.dp.toPx())
             )
             drawLine(c, Offset(2.dp.toPx(), 7.dp.toPx()), Offset(size.width - 2.dp.toPx(), 7.dp.toPx()), 1.5.dp.toPx())
