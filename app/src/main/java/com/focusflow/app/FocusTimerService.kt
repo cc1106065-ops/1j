@@ -378,7 +378,7 @@ class FocusTimerService : Service() {
                 "专注实时托管",
                 NotificationManager.IMPORTANCE_LOW
             )
-            val nm = getSystemService(NotificationManager::class.java)
+            val nm = (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             nm.createNotificationChannel(channel)
         }
     }
@@ -403,7 +403,7 @@ class FocusTimerService : Service() {
         if (title == lastNotifTitle && text == lastNotifText) return
         lastNotifTitle = title
         lastNotifText = text
-        val nm = getSystemService(NotificationManager::class.java)
+        val nm = (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
         nm.notify(NOTIF_ID, buildNotification(title, text))
     }
 
