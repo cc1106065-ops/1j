@@ -7,12 +7,13 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
+import android.provider.CalendarContract
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,48 +34,37 @@ object TimerRepository {
     private val _state = MutableStateFlow(TimerState())
     val state: StateFlow<TimerState> = _state.asStateFlow()
 
-    internal fun update(state: TimerState) {
+    private val _events = MutableStateFlow<List<CalendarTask>>(emptyList())
+    val events: StateFlow<List<CalendarTask>> = _events.asStateFlow()
+
+    internal fun updateState(state: TimerState) {
         _state.value = state
     }
 
-    internal fun setPendingQueue(queue: List<QueuedTask>, startIndex: Int) {
-        val cur = _state.value
-        val safeIndex = startIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-        val target = queue.getOrNull(safeIndex) ?: return
-        _state.value = cur.copy(
-            taskId = target.id,
-            taskTitle = target.title,
-            timeRange = target.timeRange,
-            totalSeconds = target.durationSeconds.coerceAtLeast(1),
-            remainingSeconds = target.durationSeconds.coerceAtLeast(1),
-            isRunning = true,
-            isFinished = false,
-            queue = queue,
-            currentIndex = safeIndex
-        )
-    }
-
-    fun setAutoAdvance(enabled: Boolean) {
-        _state.value = _state.value.copy(autoAdvance = enabled)
+    internal fun updateEvents(events: List<CalendarTask>) {
+        _events.value = events
     }
 }
 
 class FocusTimerService : Service() {
 
     companion object {
-        const val ACTION_START_QUEUE = "com.focusflow.START_QUEUE"
-        const val ACTION_PAUSE = "com.focusflow.PAUSE"
-        const val ACTION_RESUME = "com.focusflow.RESUME"
-        const val ACTION_NEXT = "com.focusflow.NEXT"
-        const val ACTION_STOP = "com.focusflow.STOP"
+        const val ACTION_START_AUTO_PILOT = "com.focusflow.START_AUTO_PILOT"
+        const val ACTION_REFRESH_CALENDAR = "com.focusflow.REFRESH_CALENDAR"
+        const val ACTION_START_MANUAL = "com.focusflow.START_MANUAL"
+        const val ACTION_PAUSE_MANUAL = "com.focusflow.PAUSE_MANUAL"
+        const val ACTION_RESUME_MANUAL = "com.focusflow.RESUME_MANUAL"
+        const val ACTION_RETURN_AUTO = "com.focusflow.RETURN_AUTO"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_SECONDS = "seconds"
+        const val EXTRA_RANGE = "range"
+        const val EXTRA_ID = "id"
         private const val CHANNEL_ID = "focus_timer_channel"
         private const val NOTIF_ID = 1001
 
-        fun startQueue(context: Context, queue: List<QueuedTask>, startIndex: Int) {
-            if (queue.isEmpty()) return
-            TimerRepository.setPendingQueue(queue, startIndex)
+        fun startAutoPilot(context: Context) {
             val intent = Intent(context, FocusTimerService::class.java).apply {
-                action = ACTION_START_QUEUE
+                action = ACTION_START_AUTO_PILOT
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -82,167 +73,301 @@ class FocusTimerService : Service() {
             }
         }
 
-        fun startFocus(context: Context, title: String, seconds: Int, timeRange: String? = null) {
+        fun requestRefresh(context: Context) {
+            val intent = Intent(context, FocusTimerService::class.java).apply {
+                action = ACTION_REFRESH_CALENDAR
+            }
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+                startAutoPilot(context)
+            }
+        }
+
+        fun startManualFocus(
+            context: Context,
+            title: String,
+            seconds: Int,
+            timeRange: String? = null,
+            taskId: String? = null
+        ) {
             val safeSec = seconds.coerceAtLeast(1)
             val rangeStr = timeRange ?: run {
                 val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
                 val now = System.currentTimeMillis()
                 "${fmt.format(Date(now))} - ${fmt.format(Date(now + safeSec * 1000L))}"
             }
-            val single = QueuedTask(
-                id = "manual_${System.currentTimeMillis()}",
-                title = title,
-                timeRange = rangeStr,
-                durationSeconds = safeSec
-            )
-            startQueue(context, listOf(single), 0)
+            val intent = Intent(context, FocusTimerService::class.java).apply {
+                action = ACTION_START_MANUAL
+                putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_SECONDS, safeSec)
+                putExtra(EXTRA_RANGE, rangeStr)
+                putExtra(EXTRA_ID, taskId ?: "manual_${System.currentTimeMillis()}")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
 
         fun sendAction(context: Context, action: String) {
             val intent = Intent(context, FocusTimerService::class.java).apply {
                 this.action = action
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+            }
         }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var tickJob: Job? = null
-    private var endElapsedRealtime: Long = 0L
+    private var engineJob: Job? = null
+    private var calendarObserver: ContentObserver? = null
+
+    private var cachedQueue: List<QueuedTask> = emptyList()
+    private var forceReloadCalendar: Boolean = true
+
+    // 手动临时专注状态（仅用户主动点“新建任务”或提前开始某个非当前时刻任务时生效）
+    private var manualMode: Boolean = false
+    private var manualPaused: Boolean = false
+    private var manualId: String = ""
+    private var manualTitle: String = ""
+    private var manualRange: String = ""
+    private var manualTotalSec: Int = 0
+    private var manualRemainSec: Int = 0
+    private var manualEndElapsed: Long = 0L
+
+    private var lastNotifTitle: String = ""
+    private var lastNotifText: String = ""
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        registerCalendarObservers()
+    }
+
+    private fun registerCalendarObservers() {
+        calendarObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                forceReloadCalendar = true
+            }
+        }
+        try {
+            contentResolver.registerContentObserver(
+                CalendarContract.Events.CONTENT_URI,
+                true,
+                calendarObserver!!
+            )
+            contentResolver.registerContentObserver(
+                CalendarContract.Instances.CONTENT_URI,
+                true,
+                calendarObserver!!
+            )
+        } catch (_: Exception) {
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START_QUEUE -> {
-                val cur = TimerRepository.state.value
-                if (cur.totalSeconds > 0) {
-                    endElapsedRealtime = SystemClock.elapsedRealtime() + cur.remainingSeconds * 1000L
-                    startForeground(
-                        NOTIF_ID,
-                        buildNotification(cur.taskTitle, cur.timeRange, cur.remainingSeconds, true)
-                    )
-                    startTickLoop()
+            ACTION_START_AUTO_PILOT -> {
+                forceReloadCalendar = true
+                CalendarHelper.requestSystemSync()
+                startForeground(NOTIF_ID, buildNotification("专注实时托管中", "正在读取今日谷歌日历..."))
+                ensureEngineRunning()
+            }
+            ACTION_REFRESH_CALENDAR -> {
+                forceReloadCalendar = true
+                CalendarHelper.requestSystemSync()
+                ensureEngineRunning()
+            }
+            ACTION_START_MANUAL -> {
+                manualMode = true
+                manualPaused = false
+                manualId = intent.getStringExtra(EXTRA_ID) ?: "manual_${System.currentTimeMillis()}"
+                manualTitle = intent.getStringExtra(EXTRA_TITLE) ?: "专注任务"
+                manualRange = intent.getStringExtra(EXTRA_RANGE) ?: ""
+                manualTotalSec = intent.getIntExtra(EXTRA_SECONDS, 60).coerceAtLeast(1)
+                manualRemainSec = manualTotalSec
+                manualEndElapsed = SystemClock.elapsedRealtime() + manualTotalSec * 1000L
+                startForeground(NOTIF_ID, buildNotification(manualTitle, "$manualRange · 剩余 ${formatSec(manualRemainSec)}"))
+                ensureEngineRunning()
+            }
+            ACTION_PAUSE_MANUAL -> {
+                if (manualMode) {
+                    manualPaused = true
                 }
             }
-            ACTION_PAUSE -> {
-                tickJob?.cancel()
-                val cur = TimerRepository.state.value
-                TimerRepository.update(cur.copy(isRunning = false))
-                updateNotification(cur.taskTitle, cur.timeRange, cur.remainingSeconds, false)
-            }
-            ACTION_RESUME -> {
-                val cur = TimerRepository.state.value
-                if (cur.remainingSeconds > 0) {
-                    TimerRepository.update(cur.copy(isRunning = true, isFinished = false))
-                    endElapsedRealtime = SystemClock.elapsedRealtime() + cur.remainingSeconds * 1000L
-                    startForeground(
-                        NOTIF_ID,
-                        buildNotification(cur.taskTitle, cur.timeRange, cur.remainingSeconds, true)
-                    )
-                    startTickLoop()
+            ACTION_RESUME_MANUAL -> {
+                if (manualMode && manualPaused && manualRemainSec > 0) {
+                    manualPaused = false
+                    manualEndElapsed = SystemClock.elapsedRealtime() + manualRemainSec * 1000L
                 }
             }
-            ACTION_NEXT -> {
-                val cur = TimerRepository.state.value
-                val nextIdx = cur.currentIndex + 1
-                if (nextIdx in cur.queue.indices) {
-                    val next = cur.queue[nextIdx]
-                    val sec = next.durationSeconds.coerceAtLeast(1)
-                    TimerRepository.update(
-                        cur.copy(
-                            taskId = next.id,
-                            taskTitle = next.title,
-                            timeRange = next.timeRange,
-                            totalSeconds = sec,
-                            remainingSeconds = sec,
-                            isRunning = true,
-                            isFinished = false,
-                            currentIndex = nextIdx
-                        )
-                    )
-                    endElapsedRealtime = SystemClock.elapsedRealtime() + sec * 1000L
-                    startForeground(
-                        NOTIF_ID,
-                        buildNotification(next.title, next.timeRange, sec, true)
-                    )
-                    startTickLoop()
-                }
+            ACTION_RETURN_AUTO -> {
+                manualMode = false
+                manualPaused = false
+                forceReloadCalendar = true
             }
-            ACTION_STOP -> {
-                tickJob?.cancel()
-                val autoAdv = TimerRepository.state.value.autoAdvance
-                TimerRepository.update(TimerState(autoAdvance = autoAdv))
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+            else -> {
+                startForeground(NOTIF_ID, buildNotification("专注实时托管中", "正在读取今日谷歌日历..."))
+                ensureEngineRunning()
             }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
-    private fun startTickLoop() {
-        tickJob?.cancel()
-        tickJob = scope.launch {
+    private fun ensureEngineRunning() {
+        if (engineJob?.isActive == true) return
+        engineJob = scope.launch {
+            var tick = 0L
             while (true) {
-                val leftMs = endElapsedRealtime - SystemClock.elapsedRealtime()
-                val leftSec = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(0)
-                val cur = TimerRepository.state.value
-                if (leftSec <= 0) {
-                    triggerFinishVibration()
-                    val nextIdx = cur.currentIndex + 1
-                    if (cur.autoAdvance && nextIdx in cur.queue.indices) {
-                        val next = cur.queue[nextIdx]
-                        val sec = next.durationSeconds.coerceAtLeast(1)
-                        TimerRepository.update(
-                            cur.copy(
-                                taskId = next.id,
-                                taskTitle = next.title,
-                                timeRange = next.timeRange,
-                                totalSeconds = sec,
-                                remainingSeconds = sec,
-                                isRunning = true,
-                                isFinished = false,
-                                currentIndex = nextIdx
-                            )
-                        )
-                        endElapsedRealtime = SystemClock.elapsedRealtime() + sec * 1000L
-                        updateNotification(next.title, next.timeRange, sec, true)
-                    } else {
-                        TimerRepository.update(
-                            cur.copy(remainingSeconds = 0, isRunning = false, isFinished = true)
-                        )
-                        updateNotification("${cur.taskTitle} · 已完成", cur.timeRange, 0, false)
-                        stopForeground(STOP_FOREGROUND_DETACH)
-                        stopSelf()
-                        break
+                // 每 2 秒自动重读一次本地日历数据库，或收到 ContentObserver 变更立即重读
+                if (forceReloadCalendar || tick % 2L == 0L) {
+                    forceReloadCalendar = false
+                    val freshEvents = withContext(Dispatchers.IO) {
+                        CalendarHelper.loadTodayEvents(applicationContext)
                     }
-                } else {
-                    if (leftSec != cur.remainingSeconds) {
-                        TimerRepository.update(cur.copy(remainingSeconds = leftSec))
-                        updateNotification(cur.taskTitle, cur.timeRange, leftSec, true)
+                    TimerRepository.updateEvents(freshEvents)
+                    cachedQueue = CalendarHelper.toQueuedTasks(freshEvents)
+                }
+
+                // 每 20 秒主动请求一次系统谷歌日历同步（尽可能提高云端刷新频率）
+                if (tick % 20L == 0L) {
+                    withContext(Dispatchers.IO) {
+                        CalendarHelper.requestSystemSync()
                     }
                 }
-                delay(250L)
+
+                val now = System.currentTimeMillis()
+                evaluateTick(now)
+
+                tick++
+                delay(1000L)
             }
         }
     }
 
-    private fun triggerFinishVibration() {
-        try {
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vm.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+    private fun evaluateTick(now: Long) {
+        if (manualMode) {
+            if (!manualPaused) {
+                val leftMs = manualEndElapsed - SystemClock.elapsedRealtime()
+                manualRemainSec = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(0)
             }
-            vibrator.vibrate(
-                VibrationEffect.createWaveform(longArrayOf(0, 350, 180, 350), -1)
+            if (manualRemainSec <= 0) {
+                // 手动任务结束：不震动，无缝切回实时日历托管
+                manualMode = false
+                manualPaused = false
+            } else {
+                val matchedIdx = cachedQueue.indexOfFirst { it.id == manualId }
+                TimerRepository.updateState(
+                    TimerState(
+                        isManualMode = true,
+                        isAutoPilotOn = true,
+                        taskId = manualId,
+                        taskTitle = manualTitle,
+                        timeRange = manualRange,
+                        totalSeconds = manualTotalSec,
+                        remainingSeconds = manualRemainSec,
+                        isRunning = !manualPaused,
+                        isWaitingUpcoming = false,
+                        secondsUntilUpcoming = 0,
+                        queue = cachedQueue,
+                        currentIndex = matchedIdx
+                    )
+                )
+                val status = if (manualPaused) "已暂停 · ${formatSec(manualRemainSec)}" else "剩余 ${formatSec(manualRemainSec)}"
+                updateNotificationIfChanged(manualTitle, if (manualRange.isNotBlank()) "$manualRange · $status" else status)
+                return
+            }
+        }
+
+        // 实时日历托管模式：现在是几点，就自动执行几点的任务（重叠时优先最近开始的短日程）
+        val activeIdx = cachedQueue.indexOfLast { now >= it.startMillis && now < it.endMillis }
+        if (activeIdx in cachedQueue.indices) {
+            val active = cachedQueue[activeIdx]
+            val totalSec = ((active.endMillis - active.startMillis) / 1000L).toInt().coerceAtLeast(1)
+            val remainSec = ((active.endMillis - now + 999L) / 1000L).toInt().coerceIn(1, totalSec)
+
+            TimerRepository.updateState(
+                TimerState(
+                    isManualMode = false,
+                    isAutoPilotOn = true,
+                    taskId = active.id,
+                    taskTitle = active.title,
+                    timeRange = active.timeRange,
+                    totalSeconds = totalSec,
+                    remainingSeconds = remainSec,
+                    isRunning = true,
+                    isWaitingUpcoming = false,
+                    secondsUntilUpcoming = 0,
+                    queue = cachedQueue,
+                    currentIndex = activeIdx
+                )
             )
-        } catch (_: Exception) {
+            updateNotificationIfChanged(
+                active.title,
+                "${active.timeRange} · 剩余 ${formatSec(remainSec)}"
+            )
+            return
+        }
+
+        // 当前时刻没有进行中的日程：自动查找下一个即将开始的日程并提前准备好
+        val upcomingIdx = cachedQueue.indexOfFirst { it.startMillis > now }
+        if (upcomingIdx in cachedQueue.indices) {
+            val next = cachedQueue[upcomingIdx]
+            val waitSec = ((next.startMillis - now + 999L) / 1000L).toInt().coerceAtLeast(1)
+            TimerRepository.updateState(
+                TimerState(
+                    isManualMode = false,
+                    isAutoPilotOn = true,
+                    taskId = next.id,
+                    taskTitle = next.title,
+                    timeRange = next.timeRange,
+                    totalSeconds = next.durationSeconds,
+                    remainingSeconds = next.durationSeconds,
+                    isRunning = false,
+                    isWaitingUpcoming = true,
+                    secondsUntilUpcoming = waitSec,
+                    queue = cachedQueue,
+                    currentIndex = upcomingIdx
+                )
+            )
+            updateNotificationIfChanged(
+                "即将开始：${next.title}",
+                "${next.timeRange} · 还有 ${formatSec(waitSec)}"
+            )
+        } else {
+            // 今日暂无后续任务，回归默认状态
+            TimerRepository.updateState(
+                TimerState(
+                    isManualMode = false,
+                    isAutoPilotOn = true,
+                    taskId = "",
+                    taskTitle = "",
+                    timeRange = "",
+                    totalSeconds = 0,
+                    remainingSeconds = 0,
+                    isRunning = false,
+                    isWaitingUpcoming = false,
+                    secondsUntilUpcoming = 0,
+                    queue = cachedQueue,
+                    currentIndex = -1
+                )
+            )
+            updateNotificationIfChanged("专注实时监听中", "当前无日程，谷歌日历新增后将自动执行")
+        }
+    }
+
+    private fun formatSec(sec: Int): String {
+        val h = sec / 3600
+        val m = (sec % 3600) / 60
+        val s = sec % 60
+        return if (h > 0) {
+            String.format(Locale.getDefault(), "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.getDefault(), "%02d:%02d", m, s)
         }
     }
 
@@ -250,7 +375,7 @@ class FocusTimerService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "专注倒计时",
+                "专注实时托管",
                 NotificationManager.IMPORTANCE_LOW
             )
             val nm = getSystemService(NotificationManager::class.java)
@@ -258,50 +383,34 @@ class FocusTimerService : Service() {
         }
     }
 
-    private fun buildNotification(
-        title: String,
-        timeRange: String,
-        seconds: Int,
-        running: Boolean
-    ): Notification {
+    private fun buildNotification(title: String, text: String): Notification {
         val openIntent = Intent(this, MainActivity::class.java)
         val pi = PendingIntent.getActivity(
             this, 0, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val mm = seconds / 60
-        val ss = seconds % 60
-        val timeText = String.format(Locale.getDefault(), "%02d:%02d", mm, ss)
-        val rangePrefix = if (timeRange.isNotBlank()) "$timeRange · " else ""
-        val statusText = when {
-            running -> "${rangePrefix}剩余 $timeText"
-            seconds == 0 -> "${rangePrefix}专注已完成"
-            else -> "${rangePrefix}已暂停 · $timeText"
-        }
-
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_focus)
-            .setContentTitle(title.ifBlank { "专注中" })
-            .setContentText(statusText)
-            .setOngoing(running)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(pi)
             .build()
     }
 
-    private fun updateNotification(
-        title: String,
-        timeRange: String,
-        seconds: Int,
-        running: Boolean
-    ) {
+    private fun updateNotificationIfChanged(title: String, text: String) {
+        if (title == lastNotifTitle && text == lastNotifText) return
+        lastNotifTitle = title
+        lastNotifText = text
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIF_ID, buildNotification(title, timeRange, seconds, running))
+        nm.notify(NOTIF_ID, buildNotification(title, text))
     }
 
     override fun onDestroy() {
-        tickJob?.cancel()
+        engineJob?.cancel()
         scope.cancel()
+        calendarObserver?.let { contentResolver.unregisterContentObserver(it) }
         super.onDestroy()
     }
 

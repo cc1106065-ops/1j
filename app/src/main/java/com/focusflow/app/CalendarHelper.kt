@@ -1,11 +1,28 @@
 package com.focusflow.app
 
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.os.Bundle
 import android.provider.CalendarContract
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 object CalendarHelper {
+
+    fun requestSystemSync() {
+        try {
+            val extras = Bundle().apply {
+                putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+            }
+            ContentResolver.requestSync(null, CalendarContract.AUTHORITY, extras)
+        } catch (_: Exception) {
+        }
+    }
+
     fun loadTodayEvents(context: Context): List<CalendarTask> {
         val result = mutableListOf<CalendarTask>()
         val startCal = Calendar.getInstance().apply {
@@ -41,7 +58,7 @@ object CalendarHelper {
                 projection,
                 null,
                 null,
-                "${CalendarContract.Instances.BEGIN} ASC"
+                "${CalendarContract.Instances.BEGIN} ASC, ${CalendarContract.Instances.END} ASC"
             )?.use { cursor ->
                 val idxId = cursor.getColumnIndex(CalendarContract.Instances.EVENT_ID)
                 val idxTitle = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
@@ -70,5 +87,22 @@ object CalendarHelper {
             return emptyList()
         }
         return result
+    }
+
+    fun toQueuedTasks(events: List<CalendarTask>): List<QueuedTask> {
+        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        return events.map { ev ->
+            val range = "${fmt.format(Date(ev.startMillis))} - ${fmt.format(Date(ev.endMillis))}"
+            val sec = ((ev.endMillis - ev.startMillis) / 1000L).toInt().coerceAtLeast(1)
+            QueuedTask(
+                id = ev.id,
+                title = ev.title,
+                timeRange = range,
+                startMillis = ev.startMillis,
+                endMillis = ev.endMillis,
+                durationSeconds = sec,
+                accentColor = ev.color
+            )
+        }
     }
 }
