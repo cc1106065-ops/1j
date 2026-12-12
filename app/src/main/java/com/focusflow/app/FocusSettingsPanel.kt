@@ -38,6 +38,15 @@ fun isInHighBrightnessWindow(hour: Int, highStartHour: Int, lowStartHour: Int): 
     }
 }
 
+fun isInLightMonitorWindow(hour: Int, startHour: Int, endHour: Int): Boolean {
+    if (startHour == endHour) return false
+    return if (startHour < endHour) {
+        hour in startHour until endHour
+    } else {
+        hour >= startHour || hour < endHour
+    }
+}
+
 fun loadFocusSettings(context: Context): FocusSettings {
     val p = context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
     return FocusSettings(
@@ -53,6 +62,8 @@ fun loadFocusSettings(context: Context): FocusSettings {
         autoBrightnessEnabled = p.getBoolean("set_auto_bright", true),
         brightHighHour = p.getInt("set_bright_high_h", 8).coerceIn(0, 23),
         brightLowHour = p.getInt("set_bright_low_h", 21).coerceIn(0, 23),
+        lightSensorNightEnabled = p.getBoolean("set_light_sensor_night", true),
+        lightSensorEndHour = p.getInt("set_light_sensor_end_h", 23).coerceIn(0, 23),
         voiceEnabled = p.getBoolean("set_voice_on", false),
         useChinaMirror = p.getBoolean("set_china_mirror", true),
         autoCheckUpdateEnabled = p.getBoolean("set_auto_upd", true),
@@ -82,7 +93,11 @@ fun loadFocusSettings(context: Context): FocusSettings {
         airWaveLeftToRightActionIndex = p.getInt("set_airwave_ltr_act", 5).coerceIn(0, TouchAction.entries.lastIndex),
         airWaveBottomToTopActionIndex = p.getInt("set_airwave_btt_act", 0).coerceIn(0, TouchAction.entries.lastIndex),
         airWaveFlipHorizontal = p.getBoolean("set_airwave_flip_h", false),
-        airWaveProximityGuard = p.getBoolean("set_airwave_prox_guard_v2", false)
+        airWaveProximityGuard = p.getBoolean("set_airwave_prox_guard_v2", false),
+        finishExtendBannerSec = p.getInt("set_finish_banner_sec", 15).coerceIn(0, 60),
+        pomodoroWorkMinutes = p.getInt("set_pomo_work_min", 45).coerceIn(5, 180),
+        pomodoroBreakMinutes = p.getInt("set_pomo_break_min", 10).coerceIn(1, 60),
+        pomodoroTotalRounds = p.getInt("set_pomo_rounds", 4).coerceIn(0, 20)
     )
 }
 
@@ -101,6 +116,8 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putBoolean("set_auto_bright", s.autoBrightnessEnabled)
         .putInt("set_bright_high_h", s.brightHighHour)
         .putInt("set_bright_low_h", s.brightLowHour)
+        .putBoolean("set_light_sensor_night", s.lightSensorNightEnabled)
+        .putInt("set_light_sensor_end_h", s.lightSensorEndHour)
         .putBoolean("set_voice_on", s.voiceEnabled)
         .putBoolean("set_china_mirror", s.useChinaMirror)
         .putBoolean("set_auto_upd", s.autoCheckUpdateEnabled)
@@ -131,6 +148,10 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_airwave_btt_act", s.airWaveBottomToTopActionIndex)
         .putBoolean("set_airwave_flip_h", s.airWaveFlipHorizontal)
         .putBoolean("set_airwave_prox_guard_v2", s.airWaveProximityGuard)
+        .putInt("set_finish_banner_sec", s.finishExtendBannerSec)
+        .putInt("set_pomo_work_min", s.pomodoroWorkMinutes)
+        .putInt("set_pomo_break_min", s.pomodoroBreakMinutes)
+        .putInt("set_pomo_rounds", s.pomodoroTotalRounds)
         .apply()
 }
 
@@ -150,6 +171,7 @@ fun FocusSettingsPanel(
     motionState: StandMotionState,
     voiceStatus: String,
     airWaveStatus: String,
+    ambientLightState: AmbientLightState = AmbientLightState(),
     latestRelease: ReleaseInfo?,
     onReleaseFound: (ReleaseInfo?) -> Unit,
     onChange: (FocusSettings) -> Unit,
@@ -247,6 +269,7 @@ fun FocusSettingsPanel(
                 SettingsTab.SYSTEM -> SystemUpdateSection(
                     context = context,
                     settings = settings,
+                    ambientLightState = ambientLightState,
                     latestRelease = latestRelease,
                     onReleaseFound = onReleaseFound,
                     onChange = onChange
@@ -946,6 +969,7 @@ private fun HourAdjustRow(label: String, hour: Int, onChangeHour: (Int) -> Unit)
 private fun SystemUpdateSection(
     context: Context,
     settings: FocusSettings,
+    ambientLightState: AmbientLightState = AmbientLightState(),
     latestRelease: ReleaseInfo?,
     onReleaseFound: (ReleaseInfo?) -> Unit,
     onChange: (FocusSettings) -> Unit
@@ -956,17 +980,34 @@ private fun SystemUpdateSection(
     var downloadProgress by remember { mutableIntStateOf(0) }
     var statusText by remember { mutableStateOf("") }
 
-    val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val inHigh = isInHighBrightnessWindow(hour, settings.brightHighHour, settings.brightLowHour)
+    val inLightMonitor = settings.lightSensorNightEnabled &&
+        isInLightMonitorWindow(hour, settings.brightLowHour, settings.lightSensorEndHour)
     val highStr = String.format("%02d:00", settings.brightHighHour)
     val lowStr = String.format("%02d:00", settings.brightLowHour)
+    val endStr = String.format("%02d:00", settings.lightSensorEndHour)
     val brightDesc = when {
         !settings.autoBrightnessEnabled -> "当前：跟随系统亮度"
-        inHigh -> "当前：最高亮度（100%）· 高亮时段 $highStr–$lowStr"
-        else -> "当前：最低护眼亮度（1%）· 低亮时段 $lowStr–$highStr"
+        inHigh -> "当前：最高亮度（100%）· 白天时段 $highStr–$lowStr"
+        inLightMonitor -> if (ambientLightState.isRoomDark) {
+            "当前：光线监测时段 $lowStr–$endStr · 检测到已关灯 → 最低亮度（1%）"
+        } else {
+            "当前：光线监测时段 $lowStr–$endStr · 检测到开灯 → 保持正常高亮"
+        }
+        else -> "当前：深夜最低护眼亮度（1%）· $endStr–$highStr"
+    }
+    val sensorLiveText = if (!ambientLightState.hasSensor) {
+        "光线传感器：未检测到硬件传感器（监测时段将保持高亮）"
+    } else if (ambientLightState.currentLux < 0f) {
+        "光线传感器：正在读取环境光..."
+    } else {
+        val stateWord = if (ambientLightState.isRoomDark) "判定：已关灯" else "判定：开灯中"
+        val basePart = if (ambientLightState.litBaselineLux >= 22f) " · 开灯基线 ${ambientLightState.litBaselineLux.toInt()} lux" else ""
+        "光线传感器：当前 ${ambientLightState.currentLux.toInt()} lux（$stateWord$basePart）"
     }
 
-    // 自定义时段定时自动亮度卡片
+    // 自定义时段定时自动亮度 + 夜间光线传感器监测卡片
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -981,8 +1022,8 @@ private fun SystemUpdateSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("定时自动调节屏幕亮度", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
-                Text("自由设定最高亮度与最低亮度的切换时间", fontSize = 11.sp, color = PanelSub)
+                Text("定时与光线感应自动调亮", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("白天高亮，晚上先看开没开灯再决定要不要变暗", fontSize = 11.sp, color = PanelSub)
             }
             Switch(
                 checked = settings.autoBrightnessEnabled,
@@ -991,11 +1032,34 @@ private fun SystemUpdateSection(
         }
 
         if (settings.autoBrightnessEnabled) {
-            HourAdjustRow("最高亮度开始时间", settings.brightHighHour) { h ->
+            HourAdjustRow("白天最高亮度开始", settings.brightHighHour) { h ->
                 onChange(settings.copy(brightHighHour = h))
             }
-            HourAdjustRow("最低亮度开始时间", settings.brightLowHour) { h ->
+            HourAdjustRow(
+                if (settings.lightSensorNightEnabled) "夜间光线监测开始" else "最低亮度开始时间",
+                settings.brightLowHour
+            ) { h ->
                 onChange(settings.copy(brightLowHour = h))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("夜间光线传感器监测（关灯才变暗）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                    Text("开灯复习保持高亮；关灯骤暗 3.5 秒自动压到最低（抗微光/挥手误触）", fontSize = 10.sp, color = PanelSub)
+                }
+                Switch(
+                    checked = settings.lightSensorNightEnabled,
+                    onCheckedChange = { onChange(settings.copy(lightSensorNightEnabled = it)) }
+                )
+            }
+            if (settings.lightSensorNightEnabled) {
+                HourAdjustRow("监测结束（之后直接最低）", settings.lightSensorEndHour) { h ->
+                    onChange(settings.copy(lightSensorEndHour = h))
+                }
+                Text(sensorLiveText, fontSize = 10.sp, color = Color(0xFF2D6A4F), fontWeight = FontWeight.Medium)
             }
         }
         Text(brightDesc, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PanelAccent)
@@ -1097,6 +1161,83 @@ private fun SystemUpdateSection(
                 checked = settings.overtimeEnabled,
                 onCheckedChange = { onChange(settings.copy(overtimeEnabled = it)) }
             )
+        }
+
+        // 专注结束弹出「再续 10 分钟」小条时长选择
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("专注结束「+10 分钟续杯」小条时长", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+            Text("日历、手动、番茄每次到点都会弹出，超时自动收起不挡屏", fontSize = 10.sp, color = PanelSub)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "关闭", 10 to "10秒", 15 to "15秒(推荐)", 20 to "20秒", 30 to "30秒").forEach { (sec, lbl) ->
+                    val sel = settings.finishExtendBannerSec == sec
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) PanelAccent else Color(0xFFEAEAF2))
+                            .clickable { onChange(settings.copy(finishExtendBannerSec = sec)) }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(lbl, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else PanelInk)
+                    }
+                }
+            }
+        }
+
+        // 番茄自动循环默认参数（干活 + 休息）
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("番茄钟自动循环默认参数（待办页一键启动）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+            Text("独立运行不改谷歌日历，随时可点右上角「结束番茄」恢复日历", fontSize = 10.sp, color = PanelSub)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("专注", fontSize = 10.sp, color = PanelSub, modifier = Modifier.width(28.dp))
+                listOf(25, 35, 45, 50, 60).forEach { m ->
+                    val sel = settings.pomodoroWorkMinutes == m
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (sel) PanelAccent else Color(0xFFEAEAF2))
+                            .clickable { onChange(settings.copy(pomodoroWorkMinutes = m)) }
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${m}分", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else PanelInk)
+                    }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("休息", fontSize = 10.sp, color = PanelSub, modifier = Modifier.width(28.dp))
+                listOf(5, 10, 15).forEach { m ->
+                    val sel = settings.pomodoroBreakMinutes == m
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (sel) Color(0xFF2D6A4F) else Color(0xFFEAEAF2))
+                            .clickable { onChange(settings.copy(pomodoroBreakMinutes = m)) }
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${m}分", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else PanelInk)
+                    }
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                listOf(2 to "2轮", 4 to "4轮", 0 to "无限").forEach { (r, lbl) ->
+                    val sel = settings.pomodoroTotalRounds == r
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (sel) PanelInk else Color(0xFFEAEAF2))
+                            .clickable { onChange(settings.copy(pomodoroTotalRounds = r)) }
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(lbl, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else PanelInk)
+                    }
+                }
+            }
         }
 
         Row(

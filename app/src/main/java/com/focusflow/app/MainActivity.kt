@@ -545,8 +545,13 @@ fun FocusFlowApp() {
         DeepWorkStore.saveAll(context, nextRecords)
         val hrs = DeepWorkStore.hoursForEvent(ev)
         val hrLabel = if (hrs.isNotEmpty()) "${hrs.min()}:00-${hrs.max() + 1}:00" else "今日"
+        val isFitness = DeepWorkStore.isFitnessTitle(ev.title)
         toastMessage = if (nowDone) {
-            "已完成「${ev.title}」，记分板 $hrLabel 已涂黑"
+            if (isFitness) {
+                "已完成「${ev.title}」，记分板 $hrLabel 已标红（健身不计专注度）"
+            } else {
+                "已完成「${ev.title}」，记分板 $hrLabel 已涂黑并记入名称"
+            }
         } else {
             "已取消「${ev.title}」完成标记"
         }
@@ -567,11 +572,26 @@ fun FocusFlowApp() {
         }
     }
 
-    // 定时亮度控制：支持自定义最高/最低亮度切换时段，支持夜间轻碰提亮 8 秒
+    // 光线传感器监测器（晚上 21:00–23:00 监测房间是否关灯，白天也持续学习开灯照度基线）
+    val ambientLightMonitor = remember { AmbientLightMonitor(context) }
+    val ambientLightState by ambientLightMonitor.state.collectAsState()
+    DisposableEffect(focusSettings.autoBrightnessEnabled, focusSettings.lightSensorNightEnabled) {
+        if (focusSettings.autoBrightnessEnabled && focusSettings.lightSensorNightEnabled) {
+            ambientLightMonitor.start()
+        } else {
+            ambientLightMonitor.stop()
+        }
+        onDispose { ambientLightMonitor.stop() }
+    }
+
+    // 定时 + 夜间光线传感器自动亮度控制（支持夜间轻碰提亮 8 秒）
     LaunchedEffect(
         focusSettings.autoBrightnessEnabled,
         focusSettings.brightHighHour,
         focusSettings.brightLowHour,
+        focusSettings.lightSensorNightEnabled,
+        focusSettings.lightSensorEndHour,
+        ambientLightState.isRoomDark,
         peekBrightUntilMs
     ) {
         val act = context as? MainActivity ?: return@LaunchedEffect
@@ -586,10 +606,17 @@ fun FocusFlowApp() {
                 act.setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
             } else {
                 val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                val isHigh = isInHighBrightnessWindow(h, focusSettings.brightHighHour, focusSettings.brightLowHour)
-                act.setWindowBrightness(if (isHigh) 1.0f else 0.01f)
+                val inDayHigh = isInHighBrightnessWindow(h, focusSettings.brightHighHour, focusSettings.brightLowHour)
+                val inLightMonitor = focusSettings.lightSensorNightEnabled &&
+                    isInLightMonitorWindow(h, focusSettings.brightLowHour, focusSettings.lightSensorEndHour)
+                val targetBrightness = when {
+                    inDayHigh -> 1.0f
+                    inLightMonitor -> if (ambientLightState.isRoomDark) 0.01f else 1.0f
+                    else -> 0.01f
+                }
+                act.setWindowBrightness(targetBrightness)
             }
-            delay(20_000L)
+            delay(15_000L)
         }
     }
 
@@ -1034,6 +1061,9 @@ fun FocusFlowApp() {
         when (selectedTab) {
             0 -> TodoScreen(
                 todos = todos,
+                pomodoroWorkMinutes = focusSettings.pomodoroWorkMinutes,
+                pomodoroBreakMinutes = focusSettings.pomodoroBreakMinutes,
+                pomodoroTotalRounds = focusSettings.pomodoroTotalRounds,
                 bottomPad = if (dockVisible) 96.dp else 20.dp,
                 onToggle = { id ->
                     todos = todos.map { if (it.id == id) it.copy(done = !it.done) else it }
@@ -1046,6 +1076,25 @@ fun FocusFlowApp() {
                 onStartFocus = { item ->
                     FocusTimerService.startManualFocus(context, item.title, item.minutes * 60)
                     selectedTab = 2
+                },
+                onStartPomodoro = { title, workMin, breakMin, rounds ->
+                    val updated = focusSettings.copy(
+                        pomodoroWorkMinutes = workMin,
+                        pomodoroBreakMinutes = breakMin,
+                        pomodoroTotalRounds = rounds
+                    )
+                    focusSettings = updated
+                    saveFocusSettings(context, updated)
+                    FocusTimerService.startPomodoro(context, title, workMin, breakMin, rounds)
+                    selectedTab = 2
+                },
+                onSelectPomodoroPreset = { workMin, breakMin ->
+                    val updated = focusSettings.copy(
+                        pomodoroWorkMinutes = workMin,
+                        pomodoroBreakMinutes = breakMin
+                    )
+                    focusSettings = updated
+                    saveFocusSettings(context, updated)
                 },
                 onAddClick = { showNewTaskDialog = true }
             )
@@ -1106,6 +1155,7 @@ fun FocusFlowApp() {
                 styleNextTrigger = styleNextTrigger,
                 motionState = motionState,
                 showMotionStatusLight = focusSettings.showMotionStatusLight,
+                finishExtendBannerSec = focusSettings.finishExtendBannerSec,
                 syncedNowMs = syncedNowMs,
                 weatherText = weatherText,
                 onStartTaskEarly = { task ->
@@ -1119,6 +1169,18 @@ fun FocusFlowApp() {
                 },
                 onReturnAuto = {
                     FocusTimerService.sendAction(context, FocusTimerService.ACTION_RETURN_AUTO)
+                },
+                onExtendTenMin = { title, taskId ->
+                    FocusTimerService.extendTenMinutes(context, title, taskId)
+                },
+                onPauseManual = {
+                    FocusTimerService.sendAction(context, FocusTimerService.ACTION_PAUSE_MANUAL)
+                },
+                onResumeManual = {
+                    FocusTimerService.sendAction(context, FocusTimerService.ACTION_RESUME_MANUAL)
+                },
+                onSkipPomodoroBreak = {
+                    FocusTimerService.skipPomodoroBreak(context)
                 }
             )
         }
@@ -1219,6 +1281,7 @@ fun FocusFlowApp() {
                 motionState = motionState,
                 voiceStatus = voiceStatus,
                 airWaveStatus = airWaveStatus,
+                ambientLightState = ambientLightState,
                 latestRelease = latestRelease,
                 onReleaseFound = { latestRelease = it },
                 onChange = updateSettings,
@@ -1682,15 +1745,20 @@ fun FocusScreen(
     styleNextTrigger: Int = 0,
     motionState: StandMotionState = StandMotionState.DISABLED,
     showMotionStatusLight: Boolean = true,
+    finishExtendBannerSec: Int = 15,
     syncedNowMs: Long = System.currentTimeMillis(),
     weatherText: String = "",
     onStartTaskEarly: (QueuedTask) -> Unit,
-    onReturnAuto: () -> Unit
+    onReturnAuto: () -> Unit,
+    onExtendTenMin: (String, String) -> Unit = { _, _ -> },
+    onPauseManual: () -> Unit = {},
+    onResumeManual: () -> Unit = {},
+    onSkipPomodoroBreak: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE) }
     val fallbackStyle = initialStyleIndex.coerceIn(0, FocusStyleList.lastIndex)
-    val isTaskMode = timerState.isRunning
+    val isTaskMode = timerState.isRunning || timerState.isManualMode
 
     // 分别持久记忆「纯时间空闲页」与「任务执行倒计时页」上次选择的规格几，切换状态自动回位不互相覆盖
     var savedTaskStyle by remember {
@@ -1792,11 +1860,43 @@ fun FocusScreen(
     val activeCfg = styleConfigs.getOrElse(stylePagerState.currentPage) { FocusCustomConfig() }
     val containerBg = resolveCustomBg(activeCfg) ?: currentStyleMeta.bgColor
 
+    val finishPrompt by TimerRepository.finishPrompt.collectAsState()
+    var bannerRemainSec by remember { mutableIntStateOf(0) }
+    LaunchedEffect(finishPrompt?.eventId, finishExtendBannerSec) {
+        val activePrompt = finishPrompt
+        if (activePrompt == null || finishExtendBannerSec <= 0) {
+            bannerRemainSec = 0
+            if (activePrompt != null && finishExtendBannerSec <= 0) {
+                TimerRepository.dismissFinishPrompt()
+            }
+            return@LaunchedEffect
+        }
+        var sec = finishExtendBannerSec
+        bannerRemainSec = sec
+        while (sec > 0) {
+            delay(1000L)
+            sec -= 1
+            bannerRemainSec = sec
+        }
+        TimerRepository.dismissFinishPrompt()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(containerBg)
+            .background(if (timerState.isPomodoro && timerState.isPomodoroBreak) Color(0xFFEAF6EE) else containerBg)
     ) {
+        if (timerState.isPomodoro && timerState.isPomodoroBreak) {
+            PomodoroBreakOverlay(
+                timerState = timerState,
+                syncedNowMs = syncedNowMs,
+                clockText = "$clockH:$clockM:$clockS",
+                isLandscape = isLandscape,
+                bottomPadding = bottomPadding,
+                onSkipBreak = onSkipPomodoroBreak,
+                onStopPomodoro = onReturnAuto
+            )
+        } else {
         VerticalPager(
             state = stylePagerState,
             modifier = Modifier.fillMaxSize()
@@ -1907,6 +2007,117 @@ fun FocusScreen(
             }
         }
 
+        // 手动专注 / 番茄干活状态：右上角提供清晰可控的「暂停/继续」与「结束番茄/恢复日历」按钮
+        if (timerState.isManualMode && !timerState.isPomodoroBreak && timerState.currentIndex !in queue.indices) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(end = 34.dp, top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xDD181A20))
+                        .clickable {
+                            if (timerState.isRunning) onPauseManual() else onResumeManual()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (timerState.isRunning) "暂停" else "继续",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xE6EAEAEA))
+                        .clickable { onReturnAuto() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (timerState.isPomodoro) "结束番茄" else "恢复日历",
+                        color = InkBlack,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+        } // end else (not pomodoro break)
+
+        // 顶部居中：专注结束「再续 10 分钟」悬浮小条（默认 15 秒自动收起不挡屏，设置可调时长）
+        AnimatedVisibility(
+            visible = finishPrompt != null && finishExtendBannerSec > 0 && bannerRemainSec > 0,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+        ) {
+            val prompt = finishPrompt
+            if (prompt != null) {
+                Row(
+                    modifier = Modifier
+                        .shadow(12.dp, RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xF0181A20))
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(50))
+                        .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.widthIn(max = if (isLandscape) 260.dp else 170.dp)) {
+                        Text(
+                            text = if (prompt.isFromPomodoroWork) "本轮完成 · 已进入休息" else "专注到点 · ${prompt.taskTitle}",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${bannerRemainSec}秒后自动收起",
+                            color = Color(0xFFB0B6C6),
+                            fontSize = 11.sp
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFFF59E0B))
+                            .clickable {
+                                onExtendTenMin(prompt.taskTitle, prompt.taskId)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = if (prompt.isFromPomodoroWork) "还没写完 +10分" else "+10 分钟续杯",
+                            color = Color(0xFF1A1404),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x26FFFFFF))
+                            .clickable { TimerRepository.dismissFinishPrompt() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("×", color = Color(0xFFD0D5E2), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         // 右上角：支架轻碰防抖状态指示灯（绿=就绪 / 黄=回稳 / 紫=冷却 / 红=触屏暂停）
         if (showMotionStatusLight && motionState != StandMotionState.DISABLED) {
             val lightColor = when (motionState) {
@@ -1927,6 +2138,117 @@ fun FocusScreen(
                     .background(lightColor)
                     .border(1.5.dp, Color(0x88FFFFFF), CircleShape)
             )
+        }
+    }
+}
+
+@Composable
+private fun PomodoroBreakOverlay(
+    timerState: TimerState,
+    syncedNowMs: Long,
+    clockText: String,
+    isLandscape: Boolean,
+    bottomPadding: Dp,
+    onSkipBreak: () -> Unit,
+    onStopPomodoro: () -> Unit
+) {
+    val syncedSec = syncedNowMs / 1000L
+    val remainSec = if (timerState.isRunning && timerState.targetEndEpochMs > 0L) {
+        ((timerState.targetEndEpochMs / 1000L) - syncedSec).coerceAtLeast(0L).toInt()
+    } else {
+        timerState.remainingSeconds.coerceAtLeast(0)
+    }
+    val progress = if (timerState.totalSeconds > 0) {
+        (remainSec.toFloat() / timerState.totalSeconds.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val roundBadge = if (timerState.pomodoroTotalRounds > 0) {
+        "番茄休息中 · 第 ${timerState.pomodoroRound}/${timerState.pomodoroTotalRounds} 轮已完成"
+    } else {
+        "番茄休息中 · 第 ${timerState.pomodoroRound} 轮已完成"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFEAF6EE))
+            .padding(horizontal = 28.dp)
+            .padding(top = if (isLandscape) 24.dp else 64.dp, bottom = bottomPadding + 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFFD5EEDD))
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = roundBadge,
+                color = Color(0xFF1B4332),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = formatDurationSec(remainSec),
+                color = Color(0xFF1B4332),
+                fontSize = if (isLandscape) 96.sp else 76.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "起身喝口水 · 远眺放松眼睛 · 当前 $clockText",
+                color = Color(0xFF3E6B56),
+                fontSize = if (isLandscape) 16.sp else 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(if (isLandscape) 0.56f else 0.78f)
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFFCDE7D6))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(progress)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF2D6A4F))
+                )
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF2D6A4F))
+                    .clickable(onClick = onSkipBreak)
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            ) {
+                Text("跳过休息，直接下一轮", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFFD5EEDD))
+                    .clickable(onClick = onStopPomodoro)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text("结束番茄循环", color = Color(0xFF1B4332), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
         }
     }
 }
@@ -2215,18 +2537,24 @@ fun CalendarScreen(
 @Composable
 fun TodoScreen(
     todos: List<TodoItem>,
+    pomodoroWorkMinutes: Int = 45,
+    pomodoroBreakMinutes: Int = 10,
+    pomodoroTotalRounds: Int = 4,
     bottomPad: Dp,
     onToggle: (String) -> Unit,
     onDelete: (String) -> Unit,
     onStartFocus: (TodoItem) -> Unit,
+    onStartPomodoro: (title: String, workMin: Int, breakMin: Int, rounds: Int) -> Unit = { _, _, _, _ -> },
+    onSelectPomodoroPreset: (workMin: Int, breakMin: Int) -> Unit = { _, _ -> },
     onAddClick: () -> Unit
 ) {
+    val roundsLabel = if (pomodoroTotalRounds == 0) "无限循环" else "共 ${pomodoroTotalRounds} 轮"
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BgWhite)
             .padding(horizontal = 24.dp)
-            .padding(top = 24.dp, bottom = bottomPad)
+            .padding(top = 20.dp, bottom = bottomPad)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2244,7 +2572,74 @@ fun TodoScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 番茄钟「干活 + 休息自动循环」一键启动卡片（独立运行，不碰谷歌日历）
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xFFEAF6EE))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "番茄自动循环 · 干活 ${pomodoroWorkMinutes}分 ⇄ 休息 ${pomodoroBreakMinutes}分",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1B4332)
+                    )
+                    Text(
+                        text = "$roundsLabel · 到点自动切护眼绿休息页，随时可退出恢复日历",
+                        fontSize = 11.sp,
+                        color = Color(0xFF3E6B56)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF2D6A4F))
+                        .clickable {
+                            onStartPomodoro("深度番茄专注", pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroTotalRounds)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text("开始循环", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    Triple(25, 5, "25+5 经典"),
+                    Triple(45, 10, "45+10 深度"),
+                    Triple(50, 10, "50+10 长专注")
+                ).forEach { (w, b, label) ->
+                    val selected = pomodoroWorkMinutes == w && pomodoroBreakMinutes == b
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) Color(0xFF1B4332) else Color(0xFFD5EEDD))
+                            .clickable { onSelectPomodoroPreset(w, b) }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) Color.White else Color(0xFF1B4332)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         if (todos.isEmpty()) {
             Box(
@@ -2287,6 +2682,11 @@ fun TodoScreen(
                         }
                         TextButton(onClick = { onStartFocus(item) }) {
                             Text("专注", color = LavenderProgress, fontSize = 13.sp)
+                        }
+                        TextButton(onClick = {
+                            onStartPomodoro(item.title, item.minutes.coerceIn(5, 180), pomodoroBreakMinutes, pomodoroTotalRounds)
+                        }) {
+                            Text("番茄", color = Color(0xFF2D6A4F), fontSize = 13.sp)
                         }
                         TextButton(onClick = { onDelete(item.id) }) {
                             Text("删", color = SubGray, fontSize = 13.sp)

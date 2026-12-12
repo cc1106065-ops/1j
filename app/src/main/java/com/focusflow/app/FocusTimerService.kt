@@ -37,12 +37,23 @@ object TimerRepository {
     private val _events = MutableStateFlow<List<CalendarTask>>(emptyList())
     val events: StateFlow<List<CalendarTask>> = _events.asStateFlow()
 
+    private val _finishPrompt = MutableStateFlow<FinishExtendPrompt?>(null)
+    val finishPrompt: StateFlow<FinishExtendPrompt?> = _finishPrompt.asStateFlow()
+
     internal fun updateState(state: TimerState) {
         _state.value = state
     }
 
     internal fun updateEvents(events: List<CalendarTask>) {
         _events.value = events
+    }
+
+    internal fun emitFinishPrompt(prompt: FinishExtendPrompt) {
+        _finishPrompt.value = prompt
+    }
+
+    fun dismissFinishPrompt() {
+        _finishPrompt.value = null
     }
 }
 
@@ -55,10 +66,18 @@ class FocusTimerService : Service() {
         const val ACTION_PAUSE_MANUAL = "com.focusflow.PAUSE_MANUAL"
         const val ACTION_RESUME_MANUAL = "com.focusflow.RESUME_MANUAL"
         const val ACTION_RETURN_AUTO = "com.focusflow.RETURN_AUTO"
+        const val ACTION_EXTEND_10_MIN = "com.focusflow.EXTEND_10_MIN"
+        const val ACTION_START_POMODORO = "com.focusflow.START_POMODORO"
+        const val ACTION_SKIP_POMODORO_BREAK = "com.focusflow.SKIP_POMODORO_BREAK"
+
         const val EXTRA_TITLE = "title"
         const val EXTRA_SECONDS = "seconds"
         const val EXTRA_RANGE = "range"
         const val EXTRA_ID = "id"
+        const val EXTRA_WORK_MIN = "work_min"
+        const val EXTRA_BREAK_MIN = "break_min"
+        const val EXTRA_ROUNDS = "rounds"
+
         private const val CHANNEL_ID = "focus_timer_channel"
         private const val NOTIF_ID = 1001
 
@@ -111,6 +130,44 @@ class FocusTimerService : Service() {
             }
         }
 
+        fun startPomodoro(
+            context: Context,
+            title: String,
+            workMinutes: Int,
+            breakMinutes: Int,
+            totalRounds: Int
+        ) {
+            val intent = Intent(context, FocusTimerService::class.java).apply {
+                action = ACTION_START_POMODORO
+                putExtra(EXTRA_TITLE, title.ifBlank { "深度番茄专注" })
+                putExtra(EXTRA_WORK_MIN, workMinutes.coerceIn(5, 180))
+                putExtra(EXTRA_BREAK_MIN, breakMinutes.coerceIn(1, 60))
+                putExtra(EXTRA_ROUNDS, totalRounds.coerceIn(0, 20))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun extendTenMinutes(context: Context, title: String, taskId: String) {
+            val intent = Intent(context, FocusTimerService::class.java).apply {
+                action = ACTION_EXTEND_10_MIN
+                putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_ID, taskId)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun skipPomodoroBreak(context: Context) {
+            sendAction(context, ACTION_SKIP_POMODORO_BREAK)
+        }
+
         fun sendAction(context: Context, action: String) {
             val intent = Intent(context, FocusTimerService::class.java).apply {
                 this.action = action
@@ -129,7 +186,7 @@ class FocusTimerService : Service() {
     private var cachedQueue: List<QueuedTask> = emptyList()
     private var forceReloadCalendar: Boolean = true
 
-    // 手动临时专注状态（仅用户主动点“新建任务”或提前开始某个非当前时刻任务时生效）
+    // 手动临时专注 / 番茄循环状态
     private var manualMode: Boolean = false
     private var manualPaused: Boolean = false
     private var manualId: String = ""
@@ -137,8 +194,25 @@ class FocusTimerService : Service() {
     private var manualRange: String = ""
     private var manualTotalSec: Int = 0
     private var manualRemainSec: Int = 0
+    private var manualOvertimeSec: Int = 0
     private var manualEndElapsed: Long = 0L
     private var manualEndEpochMs: Long = 0L
+    private var manualFinishedPrompted: Boolean = false
+
+    // 番茄自动循环状态（完全独立，绝不干扰谷歌日历）
+    private var pomodoroActive: Boolean = false
+    private var pomodoroIsBreak: Boolean = false
+    private var pomodoroRound: Int = 0
+    private var pomodoroTotalRounds: Int = 4
+    private var pomodoroWorkMin: Int = 45
+    private var pomodoroBreakMin: Int = 10
+    private var pomodoroBaseTitle: String = "深度番茄专注"
+
+    // 用于精确捕捉「日历日程自然到期」弹出续杯小条
+    private var lastActiveCalId: String = ""
+    private var lastActiveCalTitle: String = ""
+    private var lastActiveCalEndMs: Long = 0L
+    private var lastPromptedCalId: String = ""
 
     private var lastNotifTitle: String = ""
     private var lastNotifText: String = ""
@@ -172,6 +246,30 @@ class FocusTimerService : Service() {
         }
     }
 
+    private fun setManualCountdownAligned(durationSec: Int) {
+        val safeSec = durationSec.coerceAtLeast(1)
+        val nowMs = System.currentTimeMillis()
+        val nowEpochSecFloor = (nowMs / 1000L) * 1000L
+        manualTotalSec = safeSec
+        manualRemainSec = safeSec
+        manualOvertimeSec = 0
+        manualEndEpochMs = nowEpochSecFloor + safeSec * 1000L
+        manualEndElapsed = SystemClock.elapsedRealtime() + (manualEndEpochMs - nowMs).coerceAtLeast(1000L)
+    }
+
+    private fun buildPomodoroRangeLabel(): String {
+        val roundPart = if (pomodoroTotalRounds > 0) {
+            "番茄第 $pomodoroRound/$pomodoroTotalRounds 轮"
+        } else {
+            "番茄第 $pomodoroRound 轮"
+        }
+        return if (pomodoroIsBreak) {
+            "第 $pomodoroRound 轮已完成 · 休息 ${pomodoroBreakMin} 分钟"
+        } else {
+            "$roundPart · 专注 ${pomodoroWorkMin} 分钟"
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START_AUTO_PILOT -> {
@@ -186,16 +284,100 @@ class FocusTimerService : Service() {
                 ensureEngineRunning()
             }
             ACTION_START_MANUAL -> {
+                TimerRepository.dismissFinishPrompt()
+                pomodoroActive = false
+                pomodoroIsBreak = false
+                pomodoroRound = 0
                 manualMode = true
                 manualPaused = false
+                manualFinishedPrompted = false
                 manualId = intent.getStringExtra(EXTRA_ID) ?: "manual_${System.currentTimeMillis()}"
                 manualTitle = intent.getStringExtra(EXTRA_TITLE) ?: "专注任务"
                 manualRange = intent.getStringExtra(EXTRA_RANGE) ?: ""
-                manualTotalSec = intent.getIntExtra(EXTRA_SECONDS, 60).coerceAtLeast(1)
-                manualRemainSec = manualTotalSec
-                val nowEpochSecFloor = (System.currentTimeMillis() / 1000L) * 1000L
-                manualEndEpochMs = nowEpochSecFloor + manualTotalSec * 1000L
-                manualEndElapsed = SystemClock.elapsedRealtime() + (manualEndEpochMs - System.currentTimeMillis()).coerceAtLeast(1000L)
+                val sec = intent.getIntExtra(EXTRA_SECONDS, 60).coerceAtLeast(1)
+                setManualCountdownAligned(sec)
+                startForeground(NOTIF_ID, buildNotification(manualTitle, "$manualRange · 剩余 ${formatSec(manualRemainSec)}"))
+                ensureEngineRunning()
+            }
+            ACTION_START_POMODORO -> {
+                TimerRepository.dismissFinishPrompt()
+                pomodoroActive = true
+                pomodoroIsBreak = false
+                pomodoroRound = 1
+                pomodoroWorkMin = intent.getIntExtra(EXTRA_WORK_MIN, 45).coerceIn(5, 180)
+                pomodoroBreakMin = intent.getIntExtra(EXTRA_BREAK_MIN, 10).coerceIn(1, 60)
+                pomodoroTotalRounds = intent.getIntExtra(EXTRA_ROUNDS, 4).coerceIn(0, 20)
+                pomodoroBaseTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "深度番茄专注"
+
+                manualMode = true
+                manualPaused = false
+                manualFinishedPrompted = false
+                manualId = "pomo_${System.currentTimeMillis()}_r1"
+                manualTitle = pomodoroBaseTitle
+                manualRange = buildPomodoroRangeLabel()
+                setManualCountdownAligned(pomodoroWorkMin * 60)
+                startForeground(NOTIF_ID, buildNotification(manualTitle, "$manualRange · 剩余 ${formatSec(manualRemainSec)}"))
+                ensureEngineRunning()
+            }
+            ACTION_SKIP_POMODORO_BREAK -> {
+                if (manualMode && pomodoroActive && pomodoroIsBreak) {
+                    TimerRepository.dismissFinishPrompt()
+                    pomodoroIsBreak = false
+                    pomodoroRound += 1
+                    manualPaused = false
+                    manualFinishedPrompted = false
+                    manualId = "pomo_${System.currentTimeMillis()}_r$pomodoroRound"
+                    manualTitle = pomodoroBaseTitle
+                    manualRange = buildPomodoroRangeLabel()
+                    setManualCountdownAligned(pomodoroWorkMin * 60)
+                    VibrationHelper.triggerTaskEvent(applicationContext, isFinish = false)
+                }
+            }
+            ACTION_EXTEND_10_MIN -> {
+                TimerRepository.dismissFinishPrompt()
+                val reqTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+                val extendSec = 10 * 60
+                val nowMs = System.currentTimeMillis()
+                val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                val rangeNow = "${fmt.format(Date(nowMs))} - ${fmt.format(Date(nowMs + extendSec * 1000L))}"
+
+                if (manualMode && pomodoroActive && pomodoroIsBreak) {
+                    // 番茄刚自动进休息，用户在 15 秒内点了「还没写完 +10分钟」：立刻取消休息，续杯本轮干活
+                    pomodoroIsBreak = false
+                    manualPaused = false
+                    manualFinishedPrompted = false
+                    manualId = "pomo_ext_${nowMs}_r$pomodoroRound"
+                    manualTitle = pomodoroBaseTitle
+                    manualRange = "第 $pomodoroRound 轮 · 续杯 10 分钟"
+                    setManualCountdownAligned(extendSec)
+                } else if (manualMode) {
+                    if (manualRemainSec <= 0) {
+                        // 已到点或正处于超额正计时：重置为一个全新的 10 分钟续杯倒计时
+                        manualPaused = false
+                        manualFinishedPrompted = false
+                        manualRange = "$rangeNow · 续杯 10 分钟"
+                        setManualCountdownAligned(extendSec)
+                    } else {
+                        // 还在倒计时中：直接顺延 10 分钟
+                        manualTotalSec += extendSec
+                        manualRemainSec += extendSec
+                        manualEndEpochMs += extendSec * 1000L
+                        manualEndElapsed += extendSec * 1000L
+                        manualFinishedPrompted = false
+                    }
+                } else {
+                    // 日历日程或非超额手动专注刚结束：开一个独立的 10 分钟续杯倒计时（不改谷歌日历）
+                    pomodoroActive = false
+                    pomodoroIsBreak = false
+                    pomodoroRound = 0
+                    manualMode = true
+                    manualPaused = false
+                    manualFinishedPrompted = false
+                    manualId = "extend_$nowMs"
+                    manualTitle = reqTitle ?: "专注续杯"
+                    manualRange = "$rangeNow · 续杯 10 分钟"
+                    setManualCountdownAligned(extendSec)
+                }
                 startForeground(NOTIF_ID, buildNotification(manualTitle, "$manualRange · 剩余 ${formatSec(manualRemainSec)}"))
                 ensureEngineRunning()
             }
@@ -205,16 +387,27 @@ class FocusTimerService : Service() {
                 }
             }
             ACTION_RESUME_MANUAL -> {
-                if (manualMode && manualPaused && manualRemainSec > 0) {
+                if (manualMode && manualPaused) {
                     manualPaused = false
-                    val nowEpochSecFloor = (System.currentTimeMillis() / 1000L) * 1000L
-                    manualEndEpochMs = nowEpochSecFloor + manualRemainSec * 1000L
-                    manualEndElapsed = SystemClock.elapsedRealtime() + (manualEndEpochMs - System.currentTimeMillis()).coerceAtLeast(1000L)
+                    val nowMs = System.currentTimeMillis()
+                    val nowEpochSecFloor = (nowMs / 1000L) * 1000L
+                    if (manualRemainSec > 0) {
+                        manualEndEpochMs = nowEpochSecFloor + manualRemainSec * 1000L
+                        manualEndElapsed = SystemClock.elapsedRealtime() + (manualEndEpochMs - nowMs).coerceAtLeast(1000L)
+                    } else if (manualOvertimeSec > 0) {
+                        manualEndEpochMs = nowEpochSecFloor - manualOvertimeSec * 1000L
+                        manualEndElapsed = SystemClock.elapsedRealtime() - manualOvertimeSec * 1000L
+                    }
                 }
             }
             ACTION_RETURN_AUTO -> {
+                TimerRepository.dismissFinishPrompt()
                 manualMode = false
                 manualPaused = false
+                manualFinishedPrompted = false
+                pomodoroActive = false
+                pomodoroIsBreak = false
+                pomodoroRound = 0
                 forceReloadCalendar = true
             }
             else -> {
@@ -293,68 +486,191 @@ class FocusTimerService : Service() {
                 val leftMs = manualEndElapsed - SystemClock.elapsedRealtime()
                 manualRemainSec = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(0)
             }
-            val overtimeEnabled = getSharedPreferences("focus_flow_prefs", MODE_PRIVATE)
-                .getBoolean("set_overtime_on", true)
-            if (manualRemainSec <= 0 && !overtimeEnabled) {
-                manualMode = false
-                manualPaused = false
-            } else if (manualRemainSec <= 0 && overtimeEnabled) {
-                val overSec = if (!manualPaused) {
-                    ((SystemClock.elapsedRealtime() - manualEndElapsed) / 1000L).toInt().coerceAtLeast(1)
-                } else {
-                    1
+
+            // 1) 番茄钟自动循环分支：干活 <-> 休息 自动切换
+            if (pomodoroActive) {
+                if (manualRemainSec <= 0 && !manualPaused) {
+                    if (!pomodoroIsBreak) {
+                        // 本轮干活到点
+                        VibrationHelper.triggerTaskEvent(applicationContext, isFinish = true)
+                        val finishedAll = pomodoroTotalRounds > 0 && pomodoroRound >= pomodoroTotalRounds
+                        if (finishedAll) {
+                            TimerRepository.emitFinishPrompt(
+                                FinishExtendPrompt(
+                                    eventId = now,
+                                    taskId = manualId,
+                                    taskTitle = pomodoroBaseTitle,
+                                    isFromPomodoroWork = false
+                                )
+                            )
+                            pomodoroActive = false
+                            pomodoroIsBreak = false
+                            pomodoroRound = 0
+                            manualMode = false
+                            manualPaused = false
+                            // 退出后自然走下面的日历/纯时间逻辑
+                        } else {
+                            // 自动切入柔和绿色休息界面，同时弹 15 秒小条允许「还没写完 +10分钟」
+                            TimerRepository.emitFinishPrompt(
+                                FinishExtendPrompt(
+                                    eventId = now,
+                                    taskId = manualId,
+                                    taskTitle = pomodoroBaseTitle,
+                                    isFromPomodoroWork = true
+                                )
+                            )
+                            pomodoroIsBreak = true
+                            manualId = "pomo_break_${now}_r$pomodoroRound"
+                            manualTitle = "休息一下 · 喝水远眺"
+                            manualRange = buildPomodoroRangeLabel()
+                            setManualCountdownAligned(pomodoroBreakMin * 60)
+                        }
+                    } else {
+                        // 休息到点，自动进入下一轮干活
+                        TimerRepository.dismissFinishPrompt()
+                        VibrationHelper.triggerTaskEvent(applicationContext, isFinish = false)
+                        pomodoroIsBreak = false
+                        pomodoroRound += 1
+                        manualFinishedPrompted = false
+                        manualId = "pomo_${now}_r$pomodoroRound"
+                        manualTitle = pomodoroBaseTitle
+                        manualRange = buildPomodoroRangeLabel()
+                        setManualCountdownAligned(pomodoroWorkMin * 60)
+                    }
                 }
-                val matchedIdx = cachedQueue.indexOfFirst { it.id == manualId }
-                TimerRepository.updateState(
-                    TimerState(
-                        isManualMode = true,
-                        isAutoPilotOn = true,
-                        taskId = manualId,
-                        taskTitle = manualTitle,
-                        timeRange = manualRange,
-                        totalSeconds = manualTotalSec,
-                        remainingSeconds = 0,
-                        isRunning = !manualPaused,
-                        isWaitingUpcoming = false,
-                        secondsUntilUpcoming = 0,
-                        queue = cachedQueue,
-                        currentIndex = matchedIdx,
-                        isOvertime = true,
-                        overtimeSeconds = overSec,
-                        targetEndEpochMs = manualEndEpochMs
+
+                if (pomodoroActive && manualMode) {
+                    TimerRepository.updateState(
+                        TimerState(
+                            isManualMode = true,
+                            isAutoPilotOn = true,
+                            taskId = manualId,
+                            taskTitle = manualTitle,
+                            timeRange = manualRange,
+                            totalSeconds = manualTotalSec,
+                            remainingSeconds = manualRemainSec,
+                            isRunning = !manualPaused,
+                            isWaitingUpcoming = false,
+                            secondsUntilUpcoming = 0,
+                            queue = cachedQueue,
+                            currentIndex = -1,
+                            isOvertime = false,
+                            overtimeSeconds = 0,
+                            targetEndEpochMs = manualEndEpochMs,
+                            isPomodoro = true,
+                            isPomodoroBreak = pomodoroIsBreak,
+                            pomodoroRound = pomodoroRound,
+                            pomodoroTotalRounds = pomodoroTotalRounds,
+                            pomodoroWorkMinutes = pomodoroWorkMin,
+                            pomodoroBreakMinutes = pomodoroBreakMin
+                        )
                     )
-                )
-                updateNotificationIfChanged(manualTitle, "已超额专注 +${formatSec(overSec)}")
-                return if (!manualPaused) manualId else ""
-            } else {
-                val matchedIdx = cachedQueue.indexOfFirst { it.id == manualId }
-                TimerRepository.updateState(
-                    TimerState(
-                        isManualMode = true,
-                        isAutoPilotOn = true,
-                        taskId = manualId,
-                        taskTitle = manualTitle,
-                        timeRange = manualRange,
-                        totalSeconds = manualTotalSec,
-                        remainingSeconds = manualRemainSec,
-                        isRunning = !manualPaused,
-                        isWaitingUpcoming = false,
-                        secondsUntilUpcoming = 0,
-                        queue = cachedQueue,
-                        currentIndex = matchedIdx,
-                        targetEndEpochMs = manualEndEpochMs
+                    val phaseLabel = if (pomodoroIsBreak) "休息中" else "专注中"
+                    val status = if (manualPaused) "已暂停 · ${formatSec(manualRemainSec)}" else "$phaseLabel · 剩余 ${formatSec(manualRemainSec)}"
+                    updateNotificationIfChanged(manualTitle, "$manualRange · $status")
+                    return if (!manualPaused) manualId else ""
+                }
+            }
+
+            // 2) 普通手动专注 / 提前开始日程 / 续杯专注分支
+            if (manualMode) {
+                val overtimeEnabled = getSharedPreferences("focus_flow_prefs", MODE_PRIVATE)
+                    .getBoolean("set_overtime_on", true)
+
+                if (manualRemainSec <= 0 && !manualFinishedPrompted) {
+                    manualFinishedPrompted = true
+                    VibrationHelper.triggerTaskEvent(applicationContext, isFinish = true)
+                    TimerRepository.emitFinishPrompt(
+                        FinishExtendPrompt(
+                            eventId = now,
+                            taskId = manualId,
+                            taskTitle = manualTitle,
+                            isFromPomodoroWork = false
+                        )
                     )
-                )
-                val status = if (manualPaused) "已暂停 · ${formatSec(manualRemainSec)}" else "剩余 ${formatSec(manualRemainSec)}"
-                updateNotificationIfChanged(manualTitle, if (manualRange.isNotBlank()) "$manualRange · $status" else status)
-                return if (!manualPaused) manualId else ""
+                }
+
+                if (manualRemainSec <= 0 && !overtimeEnabled) {
+                    manualMode = false
+                    manualPaused = false
+                    manualFinishedPrompted = false
+                } else if (manualRemainSec <= 0 && overtimeEnabled) {
+                    if (!manualPaused) {
+                        manualOvertimeSec = ((SystemClock.elapsedRealtime() - manualEndElapsed) / 1000L).toInt().coerceAtLeast(1)
+                    }
+                    val overSec = manualOvertimeSec.coerceAtLeast(1)
+                    val matchedIdx = cachedQueue.indexOfFirst { it.id == manualId }
+                    TimerRepository.updateState(
+                        TimerState(
+                            isManualMode = true,
+                            isAutoPilotOn = true,
+                            taskId = manualId,
+                            taskTitle = manualTitle,
+                            timeRange = manualRange,
+                            totalSeconds = manualTotalSec,
+                            remainingSeconds = 0,
+                            isRunning = !manualPaused,
+                            isWaitingUpcoming = false,
+                            secondsUntilUpcoming = 0,
+                            queue = cachedQueue,
+                            currentIndex = matchedIdx,
+                            isOvertime = true,
+                            overtimeSeconds = overSec,
+                            targetEndEpochMs = manualEndEpochMs
+                        )
+                    )
+                    updateNotificationIfChanged(manualTitle, "已超额专注 +${formatSec(overSec)}")
+                    return if (!manualPaused) manualId else ""
+                } else {
+                    val matchedIdx = cachedQueue.indexOfFirst { it.id == manualId }
+                    TimerRepository.updateState(
+                        TimerState(
+                            isManualMode = true,
+                            isAutoPilotOn = true,
+                            taskId = manualId,
+                            taskTitle = manualTitle,
+                            timeRange = manualRange,
+                            totalSeconds = manualTotalSec,
+                            remainingSeconds = manualRemainSec,
+                            isRunning = !manualPaused,
+                            isWaitingUpcoming = false,
+                            secondsUntilUpcoming = 0,
+                            queue = cachedQueue,
+                            currentIndex = matchedIdx,
+                            targetEndEpochMs = manualEndEpochMs
+                        )
+                    )
+                    val status = if (manualPaused) "已暂停 · ${formatSec(manualRemainSec)}" else "剩余 ${formatSec(manualRemainSec)}"
+                    updateNotificationIfChanged(manualTitle, if (manualRange.isNotBlank()) "$manualRange · $status" else status)
+                    return if (!manualPaused) manualId else ""
+                }
             }
         }
 
-        // 实时日历托管模式：现在是几点，就自动执行几点的任务（重叠时优先最近开始的短日程）
+        // 3) 实时日历托管模式：先检查上一秒正在执行的日历任务是否刚好自然到点
+        if (lastActiveCalId.isNotEmpty() && now >= lastActiveCalEndMs && lastActiveCalId != lastPromptedCalId) {
+            lastPromptedCalId = lastActiveCalId
+            TimerRepository.emitFinishPrompt(
+                FinishExtendPrompt(
+                    eventId = now,
+                    taskId = lastActiveCalId,
+                    taskTitle = lastActiveCalTitle,
+                    isFromPomodoroWork = false
+                )
+            )
+            lastActiveCalId = ""
+            lastActiveCalTitle = ""
+            lastActiveCalEndMs = 0L
+        }
+
+        // 现在是几点，就自动执行几点的任务（重叠时优先最近开始的短日程）
         val activeIdx = cachedQueue.indexOfLast { now >= it.startMillis && now < it.endMillis }
         if (activeIdx in cachedQueue.indices) {
             val active = cachedQueue[activeIdx]
+            lastActiveCalId = active.id
+            lastActiveCalTitle = active.title
+            lastActiveCalEndMs = active.endMillis
+
             val totalSec = ((active.endMillis - active.startMillis) / 1000L).toInt().coerceAtLeast(1)
             val remainSec = ((active.endMillis - now + 999L) / 1000L).toInt().coerceIn(1, totalSec)
 

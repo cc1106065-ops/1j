@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -28,13 +29,25 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+data class DeepWorkLogEntry(
+    val id: String,
+    val title: String,
+    val timeRange: String,
+    val isFitness: Boolean = false
+)
+
 data class DeepWorkDayRecord(
     val dateKey: String, // yyyy-MM-dd
-    val completedHours: Set<Int> = emptySet(), // 8..22 (representing 8-9 .. 22-23)
+    val completedHours: Set<Int> = emptySet(), // 8..22 黑色专注格（计入专注得分）
+    val fitnessHours: Set<Int> = emptySet(),   // 8..22 红色健身格（不计入专注度）
     val milestone: String = "",
-    val completedEventIds: Set<String> = emptySet()
+    val completedEventIds: Set<String> = emptySet(),
+    val completedLogs: List<DeepWorkLogEntry> = emptyList(),
+    val hourLabels: Map<Int, String> = emptyMap()
 ) {
+    // 严格只统计黑色专注格，红色健身格绝不计入专注度/得分
     val score: Int get() = completedHours.count { it in 8..22 }
+    val fitnessCount: Int get() = completedLogs.count { it.isFitness }
 }
 
 object DeepWorkStore {
@@ -43,6 +56,9 @@ object DeepWorkStore {
     private const val KEY_WEEK_GOAL = "week_goal"
 
     private val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    private val hmFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+    fun isFitnessTitle(title: String): Boolean = title.contains("健身")
 
     fun todayKey(): String = keyFmt.format(Date())
 
@@ -98,16 +114,50 @@ object DeepWorkStore {
                 if (hArr != null) {
                     for (i in 0 until hArr.length()) hrs.add(hArr.optInt(i))
                 }
+                val fitHrs = mutableSetOf<Int>()
+                val fhArr = obj.optJSONArray("fitnessHours")
+                if (fhArr != null) {
+                    for (i in 0 until fhArr.length()) fitHrs.add(fhArr.optInt(i))
+                }
                 val evIds = mutableSetOf<String>()
                 val eArr = obj.optJSONArray("events")
                 if (eArr != null) {
                     for (i in 0 until eArr.length()) evIds.add(eArr.optString(i))
                 }
+                val logs = mutableListOf<DeepWorkLogEntry>()
+                val lArr = obj.optJSONArray("logs")
+                if (lArr != null) {
+                    for (i in 0 until lArr.length()) {
+                        val lo = lArr.optJSONObject(i) ?: continue
+                        val id = lo.optString("id", "")
+                        val title = lo.optString("title", "")
+                        val range = lo.optString("range", "")
+                        val isFit = lo.optBoolean("isFitness", isFitnessTitle(title))
+                        if (title.isNotBlank()) {
+                            logs.add(DeepWorkLogEntry(id = id, title = title, timeRange = range, isFitness = isFit))
+                        }
+                    }
+                }
+                val labels = mutableMapOf<Int, String>()
+                val lblObj = obj.optJSONObject("hourLabels")
+                if (lblObj != null) {
+                    val lk = lblObj.keys()
+                    while (lk.hasNext()) {
+                        val k = lk.next()
+                        val hInt = k.toIntOrNull()
+                        if (hInt != null) {
+                            labels[hInt] = lblObj.optString(k, "")
+                        }
+                    }
+                }
                 result[dateKey] = DeepWorkDayRecord(
                     dateKey = dateKey,
-                    completedHours = hrs,
+                    completedHours = hrs - fitHrs,
+                    fitnessHours = fitHrs,
                     milestone = obj.optString("milestone", ""),
-                    completedEventIds = evIds
+                    completedEventIds = evIds,
+                    completedLogs = logs,
+                    hourLabels = labels
                 )
             }
         } catch (_: Exception) {
@@ -121,10 +171,28 @@ object DeepWorkStore {
             val obj = JSONObject()
             val hArr = JSONArray()
             rec.completedHours.sorted().forEach { hArr.put(it) }
+            val fhArr = JSONArray()
+            rec.fitnessHours.sorted().forEach { fhArr.put(it) }
             val eArr = JSONArray()
             rec.completedEventIds.forEach { eArr.put(it) }
+            val lArr = JSONArray()
+            rec.completedLogs.forEach { entry ->
+                val lo = JSONObject()
+                lo.put("id", entry.id)
+                lo.put("title", entry.title)
+                lo.put("range", entry.timeRange)
+                lo.put("isFitness", entry.isFitness)
+                lArr.put(lo)
+            }
+            val lblObj = JSONObject()
+            rec.hourLabels.forEach { (h, title) ->
+                if (title.isNotBlank()) lblObj.put(h.toString(), title)
+            }
             obj.put("hours", hArr)
+            obj.put("fitnessHours", fhArr)
             obj.put("events", eArr)
+            obj.put("logs", lArr)
+            obj.put("hourLabels", lblObj)
             obj.put("milestone", rec.milestone)
             root.put(dateKey, obj)
         }
@@ -135,7 +203,7 @@ object DeepWorkStore {
     }
 
     /**
-     * 计算某个日程覆盖的 8:00-23:00 整点小时格（例如 08:00-09:00 -> [8]，08:00-10:00 -> [8, 9]）
+     * 计算某个日程覆盖的 8:00-23:00 整点小时格（例如 20:00-21:00 -> [20]）
      */
     fun hoursForEvent(ev: CalendarTask): Set<Int> {
         val cal = Calendar.getInstance()
@@ -151,8 +219,18 @@ object DeepWorkStore {
         return set
     }
 
+    private fun buildMilestoneFromLogs(logs: List<DeepWorkLogEntry>, fallbackMilestone: String): String {
+        if (logs.isNotEmpty()) {
+            return logs.map { it.title.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" / ")
+        }
+        return fallbackMilestone
+    }
+
     /**
-     * 在今日日程里勾选/取消某个日程完成状态，自动涂黑/取消记分板对应小时方框并更新当日产出里程碑
+     * 在今日日程里勾选/取消某个日程完成状态：
+     * - 自动把日程完整名字写入记分板今日记录与里程碑
+     * - 若日程名称包含「健身」，对应方框涂成红色且绝不计入专注度/得分
+     * - 普通日程对应方框涂成黑色并计入专注度/得分
      */
     fun toggleEventCompleted(
         records: Map<String, DeepWorkDayRecord>,
@@ -162,29 +240,58 @@ object DeepWorkStore {
         val cur = records[dateKey] ?: DeepWorkDayRecord(dateKey)
         val wasDone = ev.id in cur.completedEventIds
         val evHours = hoursForEvent(ev)
+        val cleanTitle = ev.title.trim().ifBlank { "未命名日程" }
+        val isFit = isFitnessTitle(cleanTitle)
+        val timeRange = "${hmFmt.format(Date(ev.startMillis))}-${hmFmt.format(Date(ev.endMillis))}"
 
         val nextEvents = if (wasDone) cur.completedEventIds - ev.id else cur.completedEventIds + ev.id
-        val nextHours = if (wasDone) cur.completedHours - evHours else cur.completedHours + evHours
+        val nextFocusHours: Set<Int>
+        val nextFitnessHours: Set<Int>
+        val nextLogs: List<DeepWorkLogEntry>
+        val nextLabels = cur.hourLabels.toMutableMap()
 
-        val nextMilestone = if (!wasDone) {
-            val cleanTitle = ev.title.trim()
-            if (cleanTitle.isEmpty()) {
-                cur.milestone
-            } else if (cur.milestone.isBlank()) {
-                cleanTitle
-            } else if (cur.milestone.contains(cleanTitle)) {
-                cur.milestone
-            } else {
-                "${cur.milestone} / $cleanTitle"
+        if (wasDone) {
+            nextFocusHours = if (isFit) cur.completedHours else cur.completedHours - evHours
+            nextFitnessHours = if (isFit) cur.fitnessHours - evHours else cur.fitnessHours
+            nextLogs = cur.completedLogs.filterNot { it.id == ev.id }
+            evHours.forEach { h ->
+                if (nextLabels[h] == cleanTitle) nextLabels.remove(h)
             }
+        } else {
+            if (isFit) {
+                nextFitnessHours = cur.fitnessHours + evHours
+                nextFocusHours = cur.completedHours - evHours // 健身格不计专注度
+            } else {
+                nextFocusHours = cur.completedHours + evHours
+                nextFitnessHours = cur.fitnessHours - evHours
+            }
+            val newEntry = DeepWorkLogEntry(
+                id = ev.id,
+                title = cleanTitle,
+                timeRange = timeRange,
+                isFitness = isFit
+            )
+            nextLogs = cur.completedLogs.filterNot { it.id == ev.id } + newEntry
+            evHours.forEach { h -> nextLabels[h] = cleanTitle }
+        }
+
+        val nextMilestone = if (nextLogs.isNotEmpty()) {
+            buildMilestoneFromLogs(nextLogs, cur.milestone)
+        } else if (wasDone) {
+            // 取消勾选最后一条时，若旧里程碑仅包含该标题则清空
+            val parts = cur.milestone.split(" / ").map { it.trim() }.filter { it.isNotEmpty() && it != cleanTitle }
+            parts.joinToString(" / ")
         } else {
             cur.milestone
         }
 
         val updated = records.toMutableMap()
         updated[dateKey] = cur.copy(
-            completedHours = nextHours,
+            completedHours = nextFocusHours,
+            fitnessHours = nextFitnessHours,
             completedEventIds = nextEvents,
+            completedLogs = nextLogs,
+            hourLabels = nextLabels,
             milestone = nextMilestone
         )
         return updated to !wasDone
@@ -196,9 +303,21 @@ object DeepWorkStore {
         hour: Int
     ): Map<String, DeepWorkDayRecord> {
         val cur = records[dateKey] ?: DeepWorkDayRecord(dateKey)
-        val nextHours = if (hour in cur.completedHours) cur.completedHours - hour else cur.completedHours + hour
         val updated = records.toMutableMap()
-        updated[dateKey] = cur.copy(completedHours = nextHours)
+        when {
+            hour in cur.fitnessHours -> {
+                // 点击已标红的健身格：取消标记
+                updated[dateKey] = cur.copy(fitnessHours = cur.fitnessHours - hour)
+            }
+            hour in cur.completedHours -> {
+                // 点击已涂黑的专注格：取消标记
+                updated[dateKey] = cur.copy(completedHours = cur.completedHours - hour)
+            }
+            else -> {
+                // 点击空白格：涂黑计入专注
+                updated[dateKey] = cur.copy(completedHours = cur.completedHours + hour)
+            }
+        }
         return updated
     }
 
@@ -218,6 +337,8 @@ private val BoardBg = Color(0xFFFDFBF7)
 private val BoardInk = Color(0xFF141414)
 private val BoardSub = Color(0xFF5A5A60)
 private val BoardBorder = Color(0xFFD6D2C9)
+private val FitnessRed = Color(0xFFD93025)
+private val FitnessRedSoft = Color(0xFFFDECEC)
 private val MorningHeaderBg = Color(0xFFF9EEDB)
 private val AfternoonHeaderBg = Color(0xFFE5F0EB)
 private val EveningHeaderBg = Color(0xFFEAE8F6)
@@ -234,6 +355,9 @@ fun DeepWorkScoreboardScreen(
     var weekOffset by remember { mutableIntStateOf(0) }
     var editingMilestoneDay by remember { mutableStateOf<Pair<String, String>?>(null) }
 
+    val todayKey = remember(records) { DeepWorkStore.todayKey() }
+    var selectedDetailDateKey by remember(todayKey) { mutableStateOf(todayKey) }
+
     val weekDays = remember(weekOffset) {
         val cal = Calendar.getInstance()
         cal.firstDayOfWeek = Calendar.MONDAY
@@ -247,17 +371,20 @@ fun DeepWorkScoreboardScreen(
         }
     }
 
-    val todayKey = remember(records) { DeepWorkStore.todayKey() }
     val weekTotalScore = weekDays.sumOf { (key, _) -> records[key]?.score ?: 0 }
     val allTimeHours = remember(records) { DeepWorkStore.totalAllTimeHours(records) }
     val streakDays = remember(records) { DeepWorkStore.currentStreakDays(records) }
+
+    val detailRec = records[selectedDetailDateKey] ?: DeepWorkDayRecord(selectedDetailDateKey)
+    val detailLabel = weekDays.firstOrNull { it.first == selectedDetailDateKey }?.second
+        ?: if (selectedDetailDateKey == todayKey) "今日" else selectedDetailDateKey
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BoardBg)
             .windowInsetsPadding(WindowInsets.displayCutout)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .padding(bottom = bottomPad)
     ) {
         // 顶部标题栏 + 本周目标 + 周切换
@@ -267,15 +394,19 @@ fun DeepWorkScoreboardScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("深度工作周记分板", fontSize = 22.sp, fontWeight = FontWeight.Black, color = BoardInk)
-                Text("累计专注 ${allTimeHours} 小时 · 连续打卡 ${streakDays} 天 · 勾选日程自动涂黑", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BoardSub)
+                Text("深度工作周记分板", fontSize = 20.sp, fontWeight = FontWeight.Black, color = BoardInk)
+                Text(
+                    "累计专注 ${allTimeHours} 小时 · 连续 ${streakDays} 天 · 黑=专注计分 · 红=健身不计分",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BoardSub
+                )
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 本周目标计数器
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
@@ -295,7 +426,7 @@ fun DeepWorkScoreboardScreen(
                             .clickable { onChangeWeekGoal(weekGoal - 1) }
                             .padding(horizontal = 4.dp)
                     )
-                    Text("$weekGoal", fontSize = 14.sp, fontWeight = FontWeight.Black, color = Color(0xFFC93B2B))
+                    Text("$weekGoal", fontSize = 14.sp, fontWeight = FontWeight.Black, color = FitnessRed)
                     Text(
                         "+",
                         fontSize = 14.sp,
@@ -307,7 +438,6 @@ fun DeepWorkScoreboardScreen(
                     )
                 }
 
-                // 上一周 / 本周 / 下一周
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -323,7 +453,10 @@ fun DeepWorkScoreboardScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(BoardInk)
-                            .clickable { weekOffset = 0 }
+                            .clickable {
+                                weekOffset = 0
+                                selectedDetailDateKey = todayKey
+                            }
                             .padding(horizontal = 9.dp, vertical = 5.dp)
                     ) {
                         Text("本周", fontSize = 11.sp, color = Color.White)
@@ -342,14 +475,88 @@ fun DeepWorkScoreboardScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // 今日（或所选日期）干了什么一览条：一眼看到每次学的什么名字，健身标红、专注标黑
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White)
+                .border(1.dp, BoardBorder, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val tagPrefix = if (selectedDetailDateKey == todayKey) "今日已完成" else "${detailLabel}已完成"
+            Text(
+                text = "$tagPrefix（专注${detailRec.score}h${if (detailRec.fitnessHours.isNotEmpty()) " · 健身${detailRec.fitnessHours.size}h" else ""}）：",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = BoardInk
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (detailRec.completedLogs.isNotEmpty()) {
+                    detailRec.completedLogs.forEach { entry ->
+                        val chipBg = if (entry.isFitness) FitnessRedSoft else Color(0xFFF1F1F5)
+                        val chipBorder = if (entry.isFitness) FitnessRed else Color(0xFFCCCCCC)
+                        val dotColor = if (entry.isFitness) FitnessRed else BoardInk
+                        val textColor = if (entry.isFitness) FitnessRed else BoardInk
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(chipBg)
+                                .border(1.dp, chipBorder, RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Text(
+                                text = if (entry.timeRange.isNotBlank()) "${entry.timeRange} ${entry.title}" else entry.title,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else if (detailRec.milestone.isNotBlank()) {
+                    Text(
+                        text = detailRec.milestone,
+                        fontSize = 11.sp,
+                        color = BoardInk,
+                        maxLines = 1
+                    )
+                } else {
+                    Text(
+                        text = "勾选日程完成后，日程名字会自动出现在这里",
+                        fontSize = 11.sp,
+                        color = Color(0xFF9C9CA6)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         // 可横向 + 纵向滚动的记分板表格
         val hScroll = rememberScrollState()
         val vScroll = rememberScrollState()
         val dateW = 66.dp
         val cellW = 36.dp
-        val milestoneW = 164.dp
+        val milestoneW = 200.dp
         val scoreW = 48.dp
 
         Column(
@@ -361,19 +568,19 @@ fun DeepWorkScoreboardScreen(
                 .horizontalScroll(hScroll)
                 .verticalScroll(vScroll)
         ) {
-            // 第一层分组表头：日期 | 上午(8-12) | 下午(12-18) | 晚上(18-23) | 当日关键产出 | 当日得分
+            // 第一层分组表头
             Row(modifier = Modifier.height(30.dp)) {
                 HeaderCell("日期", dateW, Color(0xFFF2F0EA))
                 HeaderCell("上午 (8:00-12:00)", cellW * 4, MorningHeaderBg)
                 HeaderCell("下午 (12:00-18:00)", cellW * 6, AfternoonHeaderBg)
                 HeaderCell("晚上 (18:00-23:00)", cellW * 5, EveningHeaderBg)
-                HeaderCell("当日关键产出 / 里程碑", milestoneW, Color(0xFFF2F0EA))
-                HeaderCell("得分", scoreW, Color(0xFFF2F0EA))
+                HeaderCell("今日完成了什么（自动记录）", milestoneW, Color(0xFFF2F0EA))
+                HeaderCell("专注分", scoreW, Color(0xFFF2F0EA))
             }
 
             // 第二层小时表头：8-9 .. 22-23
             Row(modifier = Modifier.height(34.dp)) {
-                HeaderCell("", dateW, Color(0xFFFAF8F3))
+                HeaderCell("点日期看", dateW, Color(0xFFFAF8F3), fontSize = 9)
                 for (h in 8..22) {
                     val bg = when {
                         h < 12 -> MorningHeaderBg.copy(alpha = 0.55f)
@@ -382,15 +589,20 @@ fun DeepWorkScoreboardScreen(
                     }
                     HeaderCell("$h\n${h + 1}", cellW, bg, fontSize = 9)
                 }
-                HeaderCell("点击可编辑", milestoneW, Color(0xFFFAF8F3), fontSize = 10)
-                HeaderCell("总计", scoreW, Color(0xFFFAF8F3), fontSize = 10)
+                HeaderCell("点击可补充编辑", milestoneW, Color(0xFFFAF8F3), fontSize = 10)
+                HeaderCell("黑格计", scoreW, Color(0xFFFAF8F3), fontSize = 9)
             }
 
             // 7 天数据行
             weekDays.forEach { (dateKey, dateLabel) ->
                 val rec = records[dateKey] ?: DeepWorkDayRecord(dateKey)
                 val isToday = dateKey == todayKey
-                val rowBg = if (isToday) Color(0xFFFFFBF2) else Color.White
+                val isSelected = dateKey == selectedDetailDateKey
+                val rowBg = when {
+                    isSelected -> Color(0xFFFFF8E8)
+                    isToday -> Color(0xFFFFFBF2)
+                    else -> Color.White
+                }
 
                 Row(
                     modifier = Modifier
@@ -398,67 +610,92 @@ fun DeepWorkScoreboardScreen(
                         .background(rowBg),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 日期列
+                    // 日期列（点击切换上方「已完成明细条」查看当天干了什么）
                     Box(
                         modifier = Modifier
                             .width(dateW)
                             .fillMaxHeight()
-                            .border(0.5.dp, BoardBorder),
+                            .border(0.5.dp, BoardBorder)
+                            .clickable { selectedDetailDateKey = dateKey },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (isToday) "$dateLabel*" else dateLabel,
                             fontSize = 11.sp,
-                            fontWeight = if (isToday) FontWeight.Black else FontWeight.Medium,
-                            color = if (isToday) Color(0xFFC93B2B) else BoardInk
+                            fontWeight = if (isToday || isSelected) FontWeight.Black else FontWeight.Medium,
+                            color = if (isToday) FitnessRed else BoardInk
                         )
                     }
 
-                    // 15 个可涂黑方框（8:00-23:00）
+                    // 15 个方框（8:00-23:00）：黑色=专注计分，红色=健身不计分
                     for (h in 8..22) {
-                        val filled = h in rec.completedHours
+                        val isFocusFilled = h in rec.completedHours
+                        val isFitnessFilled = h in rec.fitnessHours
+                        val fillColor = when {
+                            isFitnessFilled -> FitnessRed
+                            isFocusFilled -> Color(0xFF141414)
+                            else -> Color.Transparent
+                        }
+                        val borderColor = when {
+                            isFitnessFilled -> FitnessRed
+                            isFocusFilled -> Color(0xFF141414)
+                            else -> Color(0xFF8C8C92)
+                        }
                         Box(
                             modifier = Modifier
                                 .width(cellW)
                                 .fillMaxHeight()
                                 .border(0.5.dp, BoardBorder)
-                                .clickable { onToggleHour(dateKey, h) },
+                                .clickable {
+                                    selectedDetailDateKey = dateKey
+                                    onToggleHour(dateKey, h)
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(20.dp)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(if (filled) Color(0xFF141414) else Color.Transparent)
+                                    .background(fillColor)
                                     .border(
                                         width = 1.5.dp,
-                                        color = if (filled) Color(0xFF141414) else Color(0xFF8C8C92),
+                                        color = borderColor,
                                         shape = RoundedCornerShape(4.dp)
                                     )
                             )
                         }
                     }
 
-                    // 当日关键产出 / 里程碑
+                    // 当日完成了什么 / 里程碑
+                    val displaySummary = if (rec.milestone.isNotBlank()) {
+                        rec.milestone
+                    } else if (rec.completedLogs.isNotEmpty()) {
+                        rec.completedLogs.joinToString(" / ") { it.title }
+                    } else {
+                        "—"
+                    }
                     Box(
                         modifier = Modifier
                             .width(milestoneW)
                             .fillMaxHeight()
                             .border(0.5.dp, BoardBorder)
-                            .clickable { editingMilestoneDay = dateKey to rec.milestone }
+                            .clickable {
+                                selectedDetailDateKey = dateKey
+                                editingMilestoneDay = dateKey to rec.milestone
+                            }
                             .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         Text(
-                            text = rec.milestone.ifBlank { "—" },
+                            text = displaySummary,
                             fontSize = 11.sp,
-                            color = if (rec.milestone.isBlank()) Color(0xFFB8B8BE) else BoardInk,
+                            color = if (displaySummary == "—") Color(0xFFB8B8BE) else BoardInk,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // 当日得分
+                    // 当日专注得分（只算黑格，红格健身不算专注度）
                     Box(
                         modifier = Modifier
                             .width(scoreW)
@@ -478,18 +715,18 @@ fun DeepWorkScoreboardScreen(
         }
     }
 
-    // 编辑当日关键产出弹窗
+    // 编辑当日完成内容 / 里程碑弹窗
     editingMilestoneDay?.let { (dateKey, initialText) ->
         var text by remember(dateKey) { mutableStateOf(initialText) }
         AlertDialog(
             onDismissRequest = { editingMilestoneDay = null },
             containerColor = Color.White,
-            title = { Text("当日关键产出 / 里程碑 ($dateKey)", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("当日完成了什么 ($dateKey)", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text("例如：第15章《掌控习惯》") },
+                    label = { Text("例如：学习第19章 / 健身房健身") },
                     modifier = Modifier.fillMaxWidth()
                 )
             },

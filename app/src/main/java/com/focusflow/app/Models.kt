@@ -29,6 +29,14 @@ data class QueuedTask(
     val accentColor: Int = 0xFF9B8AFB.toInt()
 )
 
+data class FinishExtendPrompt(
+    val eventId: Long,
+    val taskId: String,
+    val taskTitle: String,
+    val isFromPomodoroWork: Boolean = false,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 data class ElementStyleConfig(
     val scalePercent: Int = 100,
     val offsetX: Int = 0,
@@ -77,7 +85,9 @@ data class FocusSettings(
     val showMotionStatusLight: Boolean = true, // 右上角红/黄/绿感应状态灯开关
     val autoBrightnessEnabled: Boolean = true,
     val brightHighHour: Int = 8, // 早上几点自动最高亮度 (0..23)
-    val brightLowHour: Int = 21, // 晚上几点自动最低亮度 (0..23)
+    val brightLowHour: Int = 21, // 晚上几点开始光线监测/低亮 (0..23)
+    val lightSensorNightEnabled: Boolean = true, // 晚上 21:00-23:00 光线传感器监测：关灯才降到最低亮度，开灯保持不变
+    val lightSensorEndHour: Int = 23, // 光线监测结束时间（默认 23:00 之后统一最低护眼亮度）
     val voiceEnabled: Boolean = false, // 语音控制开关
     val useChinaMirror: Boolean = true,
     val autoCheckUpdateEnabled: Boolean = true, // 每 10 秒自动检测新版本并自动下载安装
@@ -112,7 +122,13 @@ data class FocusSettings(
     val airWaveLeftToRightActionIndex: Int = 5, // 默认从左往右挥：切换下一套界面规格
     val airWaveBottomToTopActionIndex: Int = 0, // 默认从下往上挥：开关当前专注声音
     val airWaveFlipHorizontal: Boolean = false, // 左右方向镜像反转（适配特殊前摄安装方向）
-    val airWaveProximityGuard: Boolean = false // 红外近距防误触双保险（推荐默认开启，杜绝站起/走动误触）
+    val airWaveProximityGuard: Boolean = false, // 红外近距防误触双保险
+    // 专注结束「+10 分钟续杯」浮层显示时长（0=关闭，默认 15 秒，可选 10/15/20/30 秒）
+    val finishExtendBannerSec: Int = 15,
+    // 番茄钟「干活 + 休息自动循环」默认参数
+    val pomodoroWorkMinutes: Int = 45,
+    val pomodoroBreakMinutes: Int = 10,
+    val pomodoroTotalRounds: Int = 4 // 0=无限循环
 )
 
 data class TimerState(
@@ -131,7 +147,13 @@ data class TimerState(
     val isOvertime: Boolean = false,
     val overtimeSeconds: Int = 0,
     val targetEndEpochMs: Long = 0L,
-    val upcomingStartEpochMs: Long = 0L
+    val upcomingStartEpochMs: Long = 0L,
+    val isPomodoro: Boolean = false,
+    val isPomodoroBreak: Boolean = false,
+    val pomodoroRound: Int = 0,
+    val pomodoroTotalRounds: Int = 0,
+    val pomodoroWorkMinutes: Int = 45,
+    val pomodoroBreakMinutes: Int = 10
 ) {
     val progress: Float
         get() = if (totalSeconds > 0 && isRunning) {
