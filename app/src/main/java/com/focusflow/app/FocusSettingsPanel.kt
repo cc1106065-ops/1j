@@ -44,7 +44,8 @@ fun loadFocusSettings(context: Context): FocusSettings {
         soundVolume = p.getFloat("set_sound_vol", 0.65f).coerceIn(0.05f, 1.0f),
         motionEnabled = p.getBoolean("set_motion_on", true),
         motionSensitivity = p.getInt("set_motion_sens", 1).coerceIn(0, 2),
-        touchActionIndex = p.getInt("set_touch_act", 0).coerceIn(0, TouchAction.entries.lastIndex),
+        pokeUpActionIndex = p.getInt("set_poke_up_act", 10).coerceIn(0, TouchAction.entries.lastIndex),
+        pokeDownActionIndex = p.getInt("set_poke_down_act", 11).coerceIn(0, TouchAction.entries.lastIndex),
         autoBrightnessEnabled = p.getBoolean("set_auto_bright", true),
         brightHighHour = p.getInt("set_bright_high_h", 8).coerceIn(0, 23),
         brightLowHour = p.getInt("set_bright_low_h", 21).coerceIn(0, 23),
@@ -60,7 +61,8 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putFloat("set_sound_vol", s.soundVolume)
         .putBoolean("set_motion_on", s.motionEnabled)
         .putInt("set_motion_sens", s.motionSensitivity)
-        .putInt("set_touch_act", s.touchActionIndex)
+        .putInt("set_poke_up_act", s.pokeUpActionIndex)
+        .putInt("set_poke_down_act", s.pokeDownActionIndex)
         .putBoolean("set_auto_bright", s.autoBrightnessEnabled)
         .putInt("set_bright_high_h", s.brightHighHour)
         .putInt("set_bright_low_h", s.brightLowHour)
@@ -336,7 +338,7 @@ private fun MotionAndVoiceSection(
             )
         }
         Text(
-            text = "支持口令：「播放」「暂停」「下一个」「阿尔法波」「棕噪音」「白噪音」「伽马波」「切换背景」「下一套界面」「提亮」「同步日历」",
+            text = "支持口令：「播放」「暂停」「下一个」「阿尔法波」「棕噪音」「白噪音」「伽马波」「切换背景」「下一套界面」「看日程」「提亮」「同步日历」",
             fontSize = 11.sp,
             color = PanelSub
         )
@@ -403,10 +405,46 @@ private fun MotionAndVoiceSection(
         }
     }
 
-    Text("轻碰手机触发动作（10 种可选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+    var editingDir by remember { mutableStateOf(PokeDirection.UP) }
+    val upTitle = TouchAction.entries[settings.pokeUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+    val downTitle = TouchAction.entries[settings.pokeDownActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+
+    Text("选择方向并单独设置触发动作（12 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf(
+            PokeDirection.UP to "↑ 从下往上戳：$upTitle",
+            PokeDirection.DOWN to "↓ 从上往下戳：$downTitle"
+        ).forEach { (dir, label) ->
+            val active = editingDir == dir
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (active) PanelInk else PanelCard)
+                    .border(1.dp, if (active) PanelInk else Color(0xFFDDDDDF), RoundedCornerShape(14.dp))
+                    .clickable { editingDir = dir }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (active) Color.White else PanelInk,
+                    maxLines = 2
+                )
+            }
+        }
+    }
+
+    val currentIdx = if (editingDir == PokeDirection.UP) settings.pokeUpActionIndex else settings.pokeDownActionIndex
 
     TouchAction.entries.forEachIndexed { idx, action ->
-        val selected = idx == settings.touchActionIndex
+        val selected = idx == currentIdx
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -417,7 +455,13 @@ private fun MotionAndVoiceSection(
                     color = if (selected) PanelAccent else Color(0xFFE8E8EE),
                     shape = RoundedCornerShape(14.dp)
                 )
-                .clickable { onChange(settings.copy(touchActionIndex = idx)) }
+                .clickable {
+                    if (editingDir == PokeDirection.UP) {
+                        onChange(settings.copy(pokeUpActionIndex = idx))
+                    } else {
+                        onChange(settings.copy(pokeDownActionIndex = idx))
+                    }
+                }
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -427,7 +471,12 @@ private fun MotionAndVoiceSection(
                 Text(action.desc, fontSize = 11.sp, color = PanelSub)
             }
             if (selected) {
-                Text("已选", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PanelAccent)
+                Text(
+                    text = if (editingDir == PokeDirection.UP) "↑ 已选" else "↓ 已选",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PanelAccent
+                )
             }
         }
     }

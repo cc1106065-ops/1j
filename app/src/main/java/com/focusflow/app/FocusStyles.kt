@@ -117,7 +117,10 @@ val FocusStyleList = listOf(
     StyleMeta("规格 7 · 咖啡双卡", Color(0xFFE7D7C3), Color(0x2224160D), Color(0xFF24160D)),
     StyleMeta("规格 8 · 暖咖无痕卡", Color(0xFFEFE4D6), Color(0x2224160D), Color(0xFF24160D)),
     StyleMeta("规格 9 · 巨幅无痕双卡", Color(0xFFFAF8F4), Color(0x18141414), Color(0xFF141414)),
-    StyleMeta("规格 10 · 四宫格无痕卡", Color(0xFFF2F1EE), Color(0x18141414), Color(0xFF141414))
+    StyleMeta("规格 10 · 四宫格无痕卡", Color(0xFFF2F1EE), Color(0x18141414), Color(0xFF141414)),
+    StyleMeta("规格 11 · 满屏三卡（纯白巨字）", Color(0xFFF3EFE8), Color(0x18141414), Color(0xFF141414)),
+    StyleMeta("规格 12 · 满屏三卡（暖咖巨字）", Color(0xFFEBDCCB), Color(0x2224160D), Color(0xFF24160D)),
+    StyleMeta("规格 13 · 满屏三卡（超大倒计时）", Color(0xFFFFFFFF), Color(0x18141414), Color(0xFF141414))
 )
 
 data class FocusDisplayData(
@@ -162,7 +165,10 @@ fun FocusStyleContent(
             6 -> Style7CoffeeDualCards(data, animatedProgress, bottomPadding, config, darkBg)
             7 -> Style8WarmCardSplit(data, animatedProgress, bottomPadding, config, darkBg)
             8 -> Style9GiantDualCards(data, animatedProgress, bottomPadding, config, darkBg)
-            else -> Style10QuadCleanCards(data, animatedProgress, bottomPadding, config, darkBg)
+            9 -> Style10QuadCleanCards(data, animatedProgress, bottomPadding, config, darkBg)
+            10 -> StyleFullBleedTriCard(data, animatedProgress, bottomPadding, config, darkBg, warmCoffee = false, countdownHero = false)
+            11 -> StyleFullBleedTriCard(data, animatedProgress, bottomPadding, config, darkBg, warmCoffee = true, countdownHero = false)
+            else -> StyleFullBleedTriCard(data, animatedProgress, bottomPadding, config, darkBg, warmCoffee = false, countdownHero = true)
         }
     }
 }
@@ -1726,6 +1732,219 @@ private fun Style10QuadCleanCards(
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
+        }
+    }
+}
+
+// ==================== 规格 11 / 12 / 13：仿规格 5 满屏三卡放大版（自动避让刘海） ====================
+@Composable
+private fun FlexibleCleanCard(
+    text: String,
+    fontSize: TextUnit,
+    textColor: Color,
+    cardBg: Color,
+    borderCol: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(28.dp))
+            .background(cardBg)
+            .border(1.5.dp, borderCol, RoundedCornerShape(28.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Black,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false,
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+        )
+    }
+}
+
+@Composable
+private fun StyleFullBleedTriCard(
+    data: FocusDisplayData,
+    animatedProgress: Float,
+    bottomPadding: Dp,
+    config: FocusCustomConfig,
+    darkBg: Boolean,
+    warmCoffee: Boolean,
+    countdownHero: Boolean
+) {
+    val cardBg = when {
+        darkBg -> Color(0xFF1A1A1E)
+        warmCoffee -> Color(0xFFFFFBF4)
+        else -> Color.White
+    }
+    val borderCol = when {
+        darkBg -> Color(0xFF2E2E34)
+        warmCoffee -> Color(0xFFE2D0BA)
+        else -> Color(0xFFE4DED4)
+    }
+    val defaultInk = when {
+        darkBg -> Color(0xFFF2F2F5)
+        warmCoffee -> Color(0xFF23150C)
+        else -> Color(0xFF141416)
+    }
+    val defaultSub = when {
+        darkBg -> Color(0xFFA8A8B2)
+        warmCoffee -> Color(0xFF5D402B)
+        else -> Color(0xFF45454E)
+    }
+    val defaultAccent = when {
+        darkBg -> Color(0xFFFF8C42)
+        warmCoffee -> Color(0xFF8C4A22)
+        else -> Color(0xFFC93B2B)
+    }
+
+    val clockColor = resolveElementColor(config.clock) ?: defaultInk
+    val barColor = resolveElementColor(config.progressBar) ?: defaultInk
+    val titleColor = resolveElementColor(config.title) ?: defaultInk
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultAccent
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultSub
+
+    // windowInsetsPadding(WindowInsets.displayCutout) 自动精准避让刘海，其余空间尽量占满全屏
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.displayCutout)
+            .padding(horizontal = if (data.isLandscape) 14.dp else 16.dp, vertical = if (data.isLandscape) 10.dp else 18.dp)
+            .padding(bottom = bottomPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        if (data.isLandscape) {
+            val topWeight = if (countdownHero) 0.54f else 0.64f
+            val digitSize = if (countdownHero) 104.sp else 124.sp
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(topWeight)
+                    .elementTransform(config.clock),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FlexibleCleanCard(data.clockHour, digitSize, clockColor, cardBg, borderCol, Modifier.weight(1f).fillMaxHeight())
+                FlexibleCleanCard(data.clockMinute, digitSize, clockColor, cardBg, borderCol, Modifier.weight(1f).fillMaxHeight())
+                FlexibleCleanCard(data.clockSecond, digitSize, clockColor, cardBg, borderCol, Modifier.weight(1f).fillMaxHeight())
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp)
+                    .elementTransform(config.progressBar)
+                    .clip(RoundedCornerShape(50))
+                    .background(barColor.copy(alpha = 0.16f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(if (data.showProgress) animatedProgress.coerceIn(0f, 1f) else 0f)
+                        .clip(RoundedCornerShape(50))
+                        .background(barColor)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f - topWeight),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = data.title,
+                    fontSize = if (countdownHero) 46.sp else 48.sp,
+                    fontWeight = FontWeight.Black,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .elementTransform(config.title)
+                )
+                Text(
+                    text = data.countdownText,
+                    fontSize = if (countdownHero) 82.sp else 68.sp,
+                    fontWeight = FontWeight.Black,
+                    color = countdownColor,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp)
+                        .elementTransform(config.countdown),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+                Text(
+                    text = data.timeRangeLine,
+                    fontSize = if (countdownHero) 28.sp else 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = rangeColor,
+                    maxLines = 1,
+                    modifier = Modifier.elementTransform(config.timeRange),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(144.dp)
+                    .elementTransform(config.clock),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FlexibleCleanCard(data.clockHour, 68.sp, clockColor, cardBg, borderCol, Modifier.weight(1f).fillMaxHeight())
+                FlexibleCleanCard(data.clockMinute, 68.sp, clockColor, cardBg, borderCol, Modifier.weight(1f).fillMaxHeight())
+                FlexibleCleanCard(data.clockSecond, 68.sp, clockColor, cardBg, borderCol, Modifier.weight(1f).fillMaxHeight())
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp)
+                    .elementTransform(config.progressBar)
+                    .clip(RoundedCornerShape(50))
+                    .background(barColor.copy(alpha = 0.16f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(if (data.showProgress) animatedProgress.coerceIn(0f, 1f) else 0f)
+                        .clip(RoundedCornerShape(50))
+                        .background(barColor)
+                )
+            }
+            Text(
+                text = data.title,
+                fontSize = 48.sp,
+                fontWeight = FontWeight.Black,
+                color = titleColor,
+                modifier = Modifier.elementTransform(config.title)
+            )
+            Text(
+                text = data.countdownText,
+                fontSize = 86.sp,
+                fontWeight = FontWeight.Black,
+                color = countdownColor,
+                modifier = Modifier.elementTransform(config.countdown),
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+            )
+            Text(
+                text = data.timeRangeLine,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold,
+                color = rangeColor,
+                modifier = Modifier.elementTransform(config.timeRange),
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+            )
         }
     }
 }

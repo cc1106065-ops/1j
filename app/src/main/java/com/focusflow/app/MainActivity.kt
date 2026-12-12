@@ -263,6 +263,7 @@ fun FocusFlowApp() {
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var styleNextTrigger by remember { mutableIntStateOf(0) }
     var peekBrightUntilMs by remember { mutableLongStateOf(0L) }
+    var schedulePeekSec by remember { mutableIntStateOf(0) }
 
     val isSoundPlaying by FocusSoundEngine.isPlaying.collectAsState()
 
@@ -347,6 +348,14 @@ fun FocusFlowApp() {
         }
     }
 
+    // 今日日程 20 秒预览倒计时（到期自动恢复专注时钟）
+    LaunchedEffect(schedulePeekSec > 0) {
+        while (schedulePeekSec > 0) {
+            delay(1000L)
+            schedulePeekSec = (schedulePeekSec - 1).coerceAtLeast(0)
+        }
+    }
+
     // 定时亮度控制：支持自定义最高/最低亮度切换时段，支持夜间轻碰提亮 8 秒
     LaunchedEffect(
         focusSettings.autoBrightnessEnabled,
@@ -373,66 +382,83 @@ fun FocusFlowApp() {
         }
     }
 
-    // 支架轻碰动作回调（保持最新状态引用，避免重启传感器）
-    val onStandTriggeredState = rememberUpdatedState {
-        val action = TouchAction.entries[focusSettings.touchActionIndex.coerceIn(0, TouchAction.entries.lastIndex)]
+    // 支架上下戳动作回调（区分从下往上戳 / 从上往下戳，12 种动作任意独立绑定）
+    val onStandTriggeredState = rememberUpdatedState<(PokeDirection) -> Unit> { dir ->
+        val actionIdx = if (dir == PokeDirection.UP) {
+            focusSettings.pokeUpActionIndex
+        } else {
+            focusSettings.pokeDownActionIndex
+        }
+        val action = TouchAction.entries[actionIdx.coerceIn(0, TouchAction.entries.lastIndex)]
+        val prefix = if (dir == PokeDirection.UP) "↑ 往上戳" else "↓ 往下戳"
         when (action) {
             TouchAction.TOGGLE_SOUND -> {
                 val p = FocusSoundPreset.entries[focusSettings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
                 val playing = FocusSoundEngine.toggle(p)
-                toastMessage = if (playing) "已开启 · ${p.displayName}" else "已停止 · ${p.displayName}"
+                toastMessage = "$prefix：${if (playing) "已开启" else "已停止"} ${p.displayName}"
             }
             TouchAction.NEXT_SOUND -> {
                 val nextIdx = (focusSettings.soundPresetIndex + 1) % FocusSoundPreset.entries.size
                 val p = FocusSoundPreset.entries[nextIdx]
                 updateSettings(focusSettings.copy(soundPresetIndex = nextIdx))
                 FocusSoundEngine.start(p)
-                toastMessage = "已切换 · ${p.displayName}"
+                toastMessage = "$prefix：切换 ${p.displayName}"
             }
             TouchAction.TOGGLE_ALPHA -> {
                 val alphaIdx = FocusSoundPreset.ALPHA_10HZ.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = alphaIdx))
                 val playing = FocusSoundEngine.toggle(FocusSoundPreset.ALPHA_10HZ)
-                toastMessage = if (playing) "已开启 · 阿尔法波 (10Hz)" else "已停止 · 阿尔法波"
+                toastMessage = "$prefix：${if (playing) "开启" else "停止"} 阿尔法波 (10Hz)"
             }
             TouchAction.TOGGLE_BROWN -> {
                 val brownIdx = FocusSoundPreset.BROWN_NOISE.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = brownIdx))
                 val playing = FocusSoundEngine.toggle(FocusSoundPreset.BROWN_NOISE)
-                toastMessage = if (playing) "已开启 · 棕噪音（暗噪音）" else "已停止 · 棕噪音"
+                toastMessage = "$prefix：${if (playing) "开启" else "停止"} 棕噪音"
             }
             TouchAction.TOGGLE_NIGHT_BG -> {
                 val nextBg = if (customConfig.bgColorIndex == 1) 0 else 1
                 updateConfig(customConfig.copy(bgColorIndex = nextBg))
-                toastMessage = if (nextBg == 1) "已切至纯黑夜间背景" else "已恢复默认浅色背景"
+                toastMessage = "$prefix：${if (nextBg == 1) "纯黑夜间背景" else "默认浅色背景"}"
             }
             TouchAction.NEXT_STYLE -> {
                 selectedTab = 2
                 styleNextTrigger += 1
-                toastMessage = "已切换下一套界面规格"
+                toastMessage = "$prefix：切换下一套界面规格"
             }
             TouchAction.PEEK_BRIGHTNESS -> {
                 peekBrightUntilMs = System.currentTimeMillis() + 8000L
-                toastMessage = "已临时提亮 8 秒"
+                toastMessage = "$prefix：临时提亮 8 秒"
             }
             TouchAction.SYNC_CALENDAR -> {
                 FocusTimerService.requestRefresh(context)
-                toastMessage = "正在强制同步谷歌日历…"
+                toastMessage = "$prefix：正在同步谷歌日历…"
             }
             TouchAction.TOGGLE_DOCK -> {
                 dockVisible = !dockVisible
-                toastMessage = if (dockVisible) "已显示底部栏" else "已隐藏底部栏"
+                toastMessage = "$prefix：${if (dockVisible) "显示底栏" else "隐藏底栏"}"
             }
             TouchAction.PLAY_CHIME -> {
                 FocusSoundEngine.playSoftChime()
-                toastMessage = "专注提示音"
+                toastMessage = "$prefix：专注提示音"
+            }
+            TouchAction.TOGGLE_VOICE -> {
+                val nextOn = !focusSettings.voiceEnabled
+                updateSettings(focusSettings.copy(voiceEnabled = nextOn))
+                toastMessage = "$prefix：${if (nextOn) "正在开启离线语音" else "已关闭离线语音"}"
+            }
+            TouchAction.SHOW_SCHEDULE_20S -> {
+                schedulePeekSec = if (schedulePeekSec > 0) 0 else 20
+                if (schedulePeekSec > 0) {
+                    toastMessage = "$prefix：今日全部日程（20秒后恢复）"
+                }
             }
         }
     }
 
     val motionDetector = remember {
-        StandMotionDetector(context) {
-            onStandTriggeredState.value.invoke()
+        StandMotionDetector(context) { dir ->
+            onStandTriggeredState.value.invoke(dir)
         }
     }
     val motionState by motionDetector.state.collectAsState()
@@ -554,6 +580,11 @@ fun FocusFlowApp() {
             t.contains("提亮") || t.contains("亮一点") -> {
                 peekBrightUntilMs = System.currentTimeMillis() + 8000L
                 toastMessage = "语音指令：临时提亮 8 秒"
+                true
+            }
+            t.contains("日程") || t.contains("安排") -> {
+                schedulePeekSec = 20
+                toastMessage = "语音指令：查看今日全部日程（20秒）"
                 true
             }
             t.contains("同步") || t.contains("刷新日历") -> {
@@ -695,6 +726,21 @@ fun FocusFlowApp() {
                 onChange = updateConfig,
                 onReset = { updateConfig(FocusCustomConfig()) },
                 onClose = { showEditPanel = false }
+            )
+        }
+
+        // 今日全部日程 20 秒预览浮层（20 秒自动恢复专注时钟，点击可立即关闭）
+        AnimatedVisibility(
+            visible = schedulePeekSec > 0,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            SchedulePeekOverlay(
+                events = calendarEvents,
+                activeTaskId = if (timerState.isRunning) timerState.taskId else "",
+                remainSec = schedulePeekSec,
+                onDismiss = { schedulePeekSec = 0 }
             )
         }
 
@@ -1790,4 +1836,116 @@ fun NewTaskDialog(
             }
         }
     )
+}
+
+@Composable
+private fun SchedulePeekOverlay(
+    events: List<CalendarTask>,
+    activeTaskId: String,
+    remainSec: Int,
+    onDismiss: () -> Unit
+) {
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val dateTitle = remember { SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(Date()) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xF5F7F5F0))
+            .clickable(onClick = onDismiss)
+            .windowInsetsPadding(WindowInsets.displayCutout)
+            .padding(horizontal = 24.dp, vertical = 18.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("今日全部日程", fontSize = 26.sp, fontWeight = FontWeight.Black, color = InkBlack)
+                    Text(dateTitle, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = SubGray)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(InkBlack)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "${remainSec}秒后自动恢复 · 点击关闭",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (events.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("今天暂无日历日程", fontSize = 20.sp, color = SubGray, fontWeight = FontWeight.Medium)
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(events, key = { it.id }) { ev ->
+                        val s = timeFmt.format(Date(ev.startMillis))
+                        val e = timeFmt.format(Date(ev.endMillis))
+                        val isNow = ev.id == activeTaskId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(if (isNow) Color(0xFFECE7FF) else Color.White)
+                                .border(
+                                    width = if (isNow) 2.dp else 1.dp,
+                                    color = if (isNow) Color(0xFF7B61FF) else Color(0xFFE4E2DC),
+                                    shape = RoundedCornerShape(18.dp)
+                                )
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "$s - $e",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (isNow) Color(0xFF6D52E8) else InkBlack
+                                )
+                                Text(
+                                    text = ev.title,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = InkBlack,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = if (isNow) "进行中 · ${ev.durationMinutes}分钟" else "${ev.durationMinutes}分钟",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isNow) Color(0xFF6D52E8) else SubGray
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
