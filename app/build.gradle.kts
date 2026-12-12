@@ -12,8 +12,8 @@ android {
         applicationId = "com.focusflow.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 19
-        versionName = "2.8"
+        versionCode = 22
+        versionName = "2.11"
     }
 
     signingConfigs {

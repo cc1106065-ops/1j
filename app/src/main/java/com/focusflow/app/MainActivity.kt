@@ -610,19 +610,19 @@ fun FocusFlowApp() {
                 toastMessage = "语音指令：已关闭日程"
                 true
             }
-            hasAny("关闭滴答", "关滴答") -> {
+            hasAny("关闭滴滴", "关滴滴", "关闭滴答", "关滴答") -> {
                 updateSettings(focusSettings.copy(tickSoundEnabled = false))
-                toastMessage = "语音指令：已关闭钟表滴答声"
+                toastMessage = "语音指令：已关闭钟表滴滴声"
                 true
             }
-            hasAny("换滴答", "下一个滴答") -> {
+            hasAny("换滴滴", "下一个滴滴", "换滴答", "下一个滴答") -> {
                 val nextIdx = (focusSettings.tickSoundIndex + 1) % ClockTickPreset.entries.size
                 val tp = ClockTickPreset.entries[nextIdx]
                 updateSettings(focusSettings.copy(tickSoundIndex = nextIdx, tickSoundEnabled = true))
-                toastMessage = "语音切换滴答：${tp.displayName}"
+                toastMessage = "语音切换滴滴：${tp.displayName}"
                 true
             }
-            hasAny("打开滴答", "开启滴答", "滴答") -> {
+            hasAny("打开滴滴", "开启滴滴", "滴滴", "打开滴答", "开启滴答", "滴答") -> {
                 updateSettings(focusSettings.copy(tickSoundEnabled = true))
                 val tp = ClockTickPreset.entries[focusSettings.tickSoundIndex.coerceIn(0, ClockTickPreset.entries.lastIndex)]
                 toastMessage = "语音开启：${tp.displayName}"
@@ -1469,6 +1469,7 @@ fun FocusScreen(
                     timerState = timerState,
                     queue = queue,
                     scheduleIdx = scheduleIdx,
+                    targetIndex = targetIndex,
                     clockH = clockH,
                     clockM = clockM,
                     clockS = clockS,
@@ -1488,7 +1489,7 @@ fun FocusScreen(
                         val task = queue[scheduleIdx]
                         val isThisActive = timerState.isRunning && timerState.taskId == task.id
                         val isThisWaiting = !timerState.isRunning && timerState.isWaitingUpcoming && timerState.taskId == task.id
-                        if (!isThisActive && !isThisWaiting) {
+                        if (!data.clockOnlyMode && !isThisActive && !isThisWaiting) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -1591,6 +1592,7 @@ private fun buildDisplayData(
     timerState: TimerState,
     queue: List<QueuedTask>,
     scheduleIdx: Int,
+    targetIndex: Int,
     clockH: String,
     clockM: String,
     clockS: String,
@@ -1609,22 +1611,25 @@ private fun buildDisplayData(
             clockMinute = clockM,
             clockSecond = clockS,
             isLandscape = isLandscape,
-            dockVisible = dockVisible
+            dockVisible = dockVisible,
+            clockOnlyMode = false
         )
     }
 
-    if (queue.isEmpty() || scheduleIdx !in queue.indices) {
+    // 今天没有任何日程，或当前时刻没有正在进行的日程（且未左右滑动预览其他日程）时：纯显示当前时间
+    if (queue.isEmpty() || scheduleIdx !in queue.indices || (!timerState.isRunning && scheduleIdx == targetIndex)) {
         return FocusDisplayData(
-            title = "暂无日程",
-            timeRangeLine = "等待日历自动同步",
-            countdownText = "00:00",
+            title = "",
+            timeRangeLine = "",
+            countdownText = "",
             progress = 0f,
             showProgress = false,
             clockHour = clockH,
             clockMinute = clockM,
             clockSecond = clockS,
             isLandscape = isLandscape,
-            dockVisible = dockVisible
+            dockVisible = dockVisible,
+            clockOnlyMode = true
         )
     }
 
@@ -1648,7 +1653,8 @@ private fun buildDisplayData(
         clockMinute = clockM,
         clockSecond = clockS,
         isLandscape = isLandscape,
-        dockVisible = dockVisible
+        dockVisible = dockVisible,
+        clockOnlyMode = false
     )
 }
 

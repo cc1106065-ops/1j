@@ -98,7 +98,7 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
 
 private enum class SettingsTab(val label: String) {
     SOUND("20种声景"),
-    TICK_VIB("滴答与振动"),
+    TICK_VIB("滴滴与振动"),
     MOTION("轻碰与语音"),
     SYSTEM("亮度与更新")
 }
@@ -369,7 +369,7 @@ private fun MotionAndVoiceSection(
             )
         }
         Text(
-            text = "精简高频口令（识别更准）：播放/继续/暂停/静音/下一个；今日日程/今日任务/日程和任务/记分板；下一页/换规格/换菜单；打开滴答/关闭滴答；纯黑/亮一点/同步日历/返回",
+            text = "精简高频口令（识别更准）：播放/继续/暂停/静音/下一个；今日日程/今日任务/日程和任务/记分板；下一页/换规格/换菜单；打开滴滴/关闭滴滴/换滴滴；纯黑/亮一点/同步日历/返回",
             fontSize = 11.sp,
             color = PanelSub
         )
@@ -974,7 +974,7 @@ private fun TickAndVibrationSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("钟表滴答声（8 种秒针音色）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("钟表滴滴声（14 种单音音调）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
                 Text("当前：${currentTick.displayName} · 可与学习声景同时叠加", fontSize = 11.sp, color = PanelSub)
             }
             Switch(
@@ -990,7 +990,7 @@ private fun TickAndVibrationSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("滴答音量 ${(settings.tickSoundVolume * 100).roundToInt()}%", fontSize = 11.sp, color = PanelSub, modifier = Modifier.width(74.dp))
+            Text("滴滴音量 ${(settings.tickSoundVolume * 100).roundToInt()}%", fontSize = 11.sp, color = PanelSub, modifier = Modifier.width(74.dp))
             Slider(
                 value = settings.tickSoundVolume,
                 onValueChange = { v ->
@@ -1031,7 +1031,7 @@ private fun TickAndVibrationSection(
             }
             if (selected) {
                 Text(
-                    text = if (settings.tickSoundEnabled) "滴答中" else "已选",
+                    text = if (settings.tickSoundEnabled) "滴滴中" else "已选",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = PanelAccent

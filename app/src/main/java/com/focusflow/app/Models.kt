@@ -51,14 +51,14 @@ enum class TouchAction(val title: String, val desc: String) {
     TOGGLE_ALPHA("一键阿尔法波 (10Hz)", "直接开启/关闭标准阿尔法学习波"),
     TOGGLE_BROWN("一键棕噪音 / 暗噪音", "开启/关闭低沉暗噪音压杂念"),
     TOGGLE_NIGHT_BG("切换纯黑夜间 / 默认背景", "夜间秒切纯黑，白天切回浅色"),
-    NEXT_STYLE("切换下一套界面规格", "13 套桌面时钟规格循环切换"),
+    NEXT_STYLE("切换下一套界面规格", "20 套桌面时钟规格循环切换"),
     PEEK_BRIGHTNESS("夜间轻碰提亮 8 秒", "晚上极暗时亮起 8 秒再自动恢复"),
     SYNC_CALENDAR("立即同步谷歌日历", "强制拉取最新日程"),
     TOGGLE_DOCK("显示 / 隐藏底部栏", "呼出或隐藏底部 Dock"),
     PLAY_CHIME("播放清脆专注提示音", "发出一声柔和冥想钵叮咚声"),
     TOGGLE_VOICE("开关离线语音控制", "开启/关闭内置离线中文语音监听"),
     SHOW_SCHEDULE_20S("查看今日全部日程（可调时长）", "弹出今日全部日程并可打勾联动记分板"),
-    TOGGLE_TICK("开关钟表滴答声", "开启/关闭当前所选钟表秒针滴答声"),
+    TOGGLE_TICK("开关钟表滴滴声", "开启/关闭当前所选单音调秒针滴滴声"),
     SHOW_TASKS_PEEK("查看今日任务（待办清单）", "弹出拿快递/退货等今日任务浮层，可勾选与新增"),
     SHOW_SCHEDULE_AND_TASKS("查看今日日程与任务（同屏）", "同时展示今日日程与今日任务，横屏左右双栏一目了然")
 }

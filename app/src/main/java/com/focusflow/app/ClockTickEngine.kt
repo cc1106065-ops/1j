@@ -17,19 +17,26 @@ enum class ClockTickPreset(
     val displayName: String,
     val desc: String
 ) {
-    MECHANICAL_WALL("经典机械挂钟", "温润木腔“滴-答”高低音交替，经典书房感"),
-    SWISS_WATCH("清脆瑞士腕表", "高频细密金属擒纵声，清脆克制不吵耳"),
-    VINTAGE_POCKET("复古怀表秒针", "清亮金属轻响带微弱余韵，节奏利落"),
-    GRANDFATHER_PENDULUM("厚重座钟摆锤", "低沉稳重、深邃木箱共鸣，压阵定神"),
-    WOODBLOCK_ZEN("禅意木鱼节拍", "柔和空灵木质轻敲，适合深度阅读与背诵"),
-    QUARTZ_MINIMAL("极简石英脉冲", "极短微弱电子滴答，几乎不干扰思考"),
-    RETRO_ALARM("老式机械闹钟", "干脆利落双音敲击，增强时间紧迫感"),
-    WATER_DROP("柔和雨滴水钟", "轻柔水滴落石声，舒缓又有明确时间流逝感")
+    DEEP_SOFT_360("极简低频柔和滴 (360Hz)", "极低沉温润单音，不刺耳，适合深夜沉浸"),
+    WARM_WOOD_520("温暖木质低音滴 (520Hz)", "像轻敲实木节拍器，稳重压阵定神"),
+    ZEN_WOOD_680("禅意木鱼中低滴 (680Hz)", "空灵温润单音，节奏清晰，适合阅读背诵"),
+    WATER_DROP_760("柔和雨滴单音滴 (760Hz)", "轻柔圆润水滴单音，舒缓又有时间流逝感"),
+    STUDY_CLOCK_920("书房挂钟中音滴 (920Hz)", "经典沉稳钟表秒针同音，耐听不烦"),
+    SOFT_PIP_1000("柔和电子短哔声 (1000Hz)", "干净柔和的纯正弦短促“滴”单音"),
+    METRONOME_1150("标准节拍器中音滴 (1150Hz)", "干脆利落标准单音，专注节奏感强"),
+    MECHANICAL_1380("经典机械中音滴 (1380Hz)", "清脆有机械质感，不吵不闷"),
+    RETRO_CRISP_1500("老式机械重敲滴 (1500Hz)", "清晰有力单音，增强刷题紧迫感"),
+    QUARTZ_LIGHT_1680("轻盈石英表滴 (1680Hz)", "极短微弱脉冲单音，几乎零干扰"),
+    VINTAGE_CLEAR_2050("清亮复古秒针滴 (2050Hz)", "明亮通透单音，清晰提醒每一秒"),
+    SWISS_METAL_2550("瑞士金属高音滴 (2550Hz)", "细密清脆金属擒纵单音，克制高级"),
+    CRYSTAL_HIGH_3100("水晶清脆高音滴 (3100Hz)", "晶莹清透高频单音，提神醒脑"),
+    ULTRA_FINE_3800("极细高频针尖滴 (3800Hz)", "极细微高频轻点单音，轻巧不打扰思考")
 }
 
 /**
- * 独立钟表“滴答”声合成引擎：
- * 每整秒精准触发一次“滴 / 答”交替音效，可单独开启，也可与 20 种学习白噪音/脑波叠加混音播放。
+ * 独立钟表“滴滴”单音节拍合成引擎：
+ * 每整秒精准触发同一音调的均匀“滴、滴、滴”单音（非高低交替滴答），
+ * 共 14 种从低频到高频的独立音调，可单独开启，也可与 20 种学习声景叠加混音播放。
  */
 object ClockTickEngine {
     private const val SAMPLE_RATE = 44100
@@ -38,7 +45,7 @@ object ClockTickEngine {
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
     @Volatile
-    private var currentPreset: ClockTickPreset = ClockTickPreset.MECHANICAL_WALL
+    private var currentPreset: ClockTickPreset = ClockTickPreset.STUDY_CLOCK_920
 
     @Volatile
     private var volume: Float = 0.55f
@@ -83,24 +90,23 @@ object ClockTickEngine {
     }
 
     /**
-     * 立即试听一声“滴-答”
+     * 立即试听两声同音调的“滴 - 滴”
      */
     fun previewOnce(preset: ClockTickPreset) {
         Thread({
             var track: AudioTrack? = null
             try {
-                val tickPcm = synthesizeTick(preset, isTick = true)
-                val tockPcm = synthesizeTick(preset, isTick = false)
+                val beepPcm = synthesizeBeep(preset)
                 val gapSamples = (SAMPLE_RATE * 0.35).toInt()
-                val total = tickPcm.size + gapSamples + tockPcm.size
+                val total = beepPcm.size * 2 + gapSamples
                 val merged = ShortArray(total)
-                System.arraycopy(tickPcm, 0, merged, 0, tickPcm.size)
-                System.arraycopy(tockPcm, 0, merged, tickPcm.size + gapSamples, tockPcm.size)
+                System.arraycopy(beepPcm, 0, merged, 0, beepPcm.size)
+                System.arraycopy(beepPcm, 0, merged, beepPcm.size + gapSamples, beepPcm.size)
 
                 track = createAudioTrack(merged.size * 2)
                 track.play()
                 track.write(merged, 0, merged.size)
-                Thread.sleep(750L)
+                Thread.sleep(720L)
             } catch (_: Exception) {
             } finally {
                 try {
@@ -153,7 +159,7 @@ object ClockTickEngine {
     private fun runLoop() {
         var track: AudioTrack? = null
         try {
-            val chunkSamples = SAMPLE_RATE / 10 // 100ms 缓冲
+            val chunkSamples = SAMPLE_RATE / 10
             track = createAudioTrack(chunkSamples * 4)
             track.play()
 
@@ -165,8 +171,8 @@ object ClockTickEngine {
                 val sec = nowMs / 1000L
                 if (sec != lastSec) {
                     lastSec = sec
-                    val isTick = (sec % 2L == 0L)
-                    val pcm = synthesizeTick(currentPreset, isTick)
+                    // 每一秒都是完全统一的同音调“滴”
+                    val pcm = synthesizeBeep(currentPreset)
                     track.write(pcm, 0, pcm.size)
                 } else {
                     val waitMs = (1000L - (nowMs % 1000L)).coerceIn(10L, 120L)
@@ -175,7 +181,6 @@ object ClockTickEngine {
                     } catch (_: InterruptedException) {
                         if (!running) break
                     }
-                    // 极小静音维持流活跃，避免部分老旧设备每次启停出现爆音
                     if (waitMs >= 100L) {
                         track.write(silence, 0, 256)
                     }
@@ -193,75 +198,94 @@ object ClockTickEngine {
         }
     }
 
-    private fun synthesizeTick(preset: ClockTickPreset, isTick: Boolean): ShortArray {
+    private fun synthesizeBeep(preset: ClockTickPreset): ShortArray {
         val durSec = when (preset) {
-            ClockTickPreset.GRANDFATHER_PENDULUM -> 0.14
-            ClockTickPreset.WOODBLOCK_ZEN -> 0.13
-            ClockTickPreset.WATER_DROP -> 0.12
-            ClockTickPreset.QUARTZ_MINIMAL -> 0.035
-            else -> 0.065
+            ClockTickPreset.DEEP_SOFT_360,
+            ClockTickPreset.WARM_WOOD_520,
+            ClockTickPreset.ZEN_WOOD_680,
+            ClockTickPreset.WATER_DROP_760 -> 0.11
+            ClockTickPreset.QUARTZ_LIGHT_1680,
+            ClockTickPreset.ULTRA_FINE_3800 -> 0.035
+            else -> 0.06
         }
         val n = (SAMPLE_RATE * durSec).toInt()
         val out = ShortArray(n)
         val vol = volume
-        val rnd = Random(if (isTick) 101 else 202)
+        val rnd = Random(101)
 
         for (i in 0 until n) {
             val t = i.toDouble() / SAMPLE_RATE
             val sample = when (preset) {
-                ClockTickPreset.MECHANICAL_WALL -> {
-                    val f1 = if (isTick) 1280.0 else 960.0
-                    val f2 = if (isTick) 2650.0 else 2100.0
-                    val body = sin(2.0 * PI * f1 * t) * exp(-t * 95.0)
-                    val click = sin(2.0 * PI * f2 * t) * exp(-t * 210.0) * 0.6
-                    val transient = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 420.0) * 0.45
-                    (body * 0.75 + click + transient) * 0.9
+                ClockTickPreset.DEEP_SOFT_360 -> {
+                    val body = sin(2.0 * PI * 360.0 * t) * exp(-t * 42.0)
+                    val over = sin(2.0 * PI * 720.0 * t) * exp(-t * 90.0) * 0.35
+                    (body * 0.85 + over) * 0.92
                 }
-                ClockTickPreset.SWISS_WATCH -> {
-                    val f = if (isTick) 4200.0 else 3650.0
-                    val click = sin(2.0 * PI * f * t) * exp(-t * 280.0)
-                    val snap = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 600.0) * 0.55
-                    (click * 0.7 + snap) * 0.75
+                ClockTickPreset.WARM_WOOD_520 -> {
+                    val body = sin(2.0 * PI * 520.0 * t) * exp(-t * 50.0)
+                    val wood = sin(2.0 * PI * 1040.0 * t) * exp(-t * 110.0) * 0.4
+                    val tap = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 360.0) * 0.25
+                    (body * 0.8 + wood + tap) * 0.9
                 }
-                ClockTickPreset.VINTAGE_POCKET -> {
-                    val f1 = if (isTick) 2950.0 else 2450.0
-                    val f2 = if (isTick) 5100.0 else 4400.0
-                    val ring = sin(2.0 * PI * f1 * t) * exp(-t * 120.0) * 0.65
-                    val metal = sin(2.0 * PI * f2 * t) * exp(-t * 170.0) * 0.4
-                    val tap = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 480.0) * 0.35
-                    (ring + metal + tap) * 0.85
-                }
-                ClockTickPreset.GRANDFATHER_PENDULUM -> {
-                    val f1 = if (isTick) 420.0 else 330.0
-                    val f2 = if (isTick) 880.0 else 710.0
-                    val low = sin(2.0 * PI * f1 * t) * exp(-t * 36.0)
-                    val wood = sin(2.0 * PI * f2 * t) * exp(-t * 75.0) * 0.45
-                    val hit = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 300.0) * 0.25
-                    (low * 0.85 + wood + hit) * 0.95
-                }
-                ClockTickPreset.WOODBLOCK_ZEN -> {
-                    val f1 = if (isTick) 690.0 else 560.0
-                    val f2 = f1 * 1.48
-                    val tone = sin(2.0 * PI * f1 * t) * exp(-t * 38.0)
-                    val over = sin(2.0 * PI * f2 * t) * exp(-t * 80.0) * 0.35
+                ClockTickPreset.ZEN_WOOD_680 -> {
+                    val tone = sin(2.0 * PI * 680.0 * t) * exp(-t * 38.0)
+                    val over = sin(2.0 * PI * 1005.0 * t) * exp(-t * 80.0) * 0.35
                     (tone * 0.8 + over) * 0.85
                 }
-                ClockTickPreset.QUARTZ_MINIMAL -> {
-                    val f = if (isTick) 1900.0 else 1600.0
-                    sin(2.0 * PI * f * t) * exp(-t * 320.0) * 0.65
+                ClockTickPreset.WATER_DROP_760 -> {
+                    val freq = 620.0 + 820.0 * (1.0 - exp(-t * 28.0))
+                    sin(2.0 * PI * freq * t) * exp(-t * 44.0) * 0.85
                 }
-                ClockTickPreset.RETRO_ALARM -> {
-                    val f1 = if (isTick) 1750.0 else 1350.0
-                    val f2 = if (isTick) 3400.0 else 2800.0
-                    val a = sin(2.0 * PI * f1 * t) * exp(-t * 140.0)
-                    val b = sin(2.0 * PI * f2 * t) * exp(-t * 190.0) * 0.6
-                    val c = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 500.0) * 0.5
-                    (a * 0.7 + b + c) * 0.95
+                ClockTickPreset.STUDY_CLOCK_920 -> {
+                    val f1 = sin(2.0 * PI * 920.0 * t) * exp(-t * 95.0)
+                    val f2 = sin(2.0 * PI * 1950.0 * t) * exp(-t * 210.0) * 0.55
+                    val click = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 420.0) * 0.35
+                    (f1 * 0.75 + f2 + click) * 0.88
                 }
-                ClockTickPreset.WATER_DROP -> {
-                    val base = if (isTick) 640.0 else 520.0
-                    val freq = base + 950.0 * (1.0 - exp(-t * 28.0))
-                    sin(2.0 * PI * freq * t) * exp(-t * 42.0) * 0.85
+                ClockTickPreset.SOFT_PIP_1000 -> {
+                    val env = if (t < 0.004) t / 0.004 else exp(-(t - 0.004) * 75.0)
+                    sin(2.0 * PI * 1000.0 * t) * env * 0.72
+                }
+                ClockTickPreset.METRONOME_1150 -> {
+                    val a = sin(2.0 * PI * 1150.0 * t) * exp(-t * 120.0)
+                    val b = sin(2.0 * PI * 2300.0 * t) * exp(-t * 220.0) * 0.5
+                    (a * 0.8 + b) * 0.9
+                }
+                ClockTickPreset.MECHANICAL_1380 -> {
+                    val a = sin(2.0 * PI * 1380.0 * t) * exp(-t * 115.0)
+                    val b = sin(2.0 * PI * 2800.0 * t) * exp(-t * 230.0) * 0.55
+                    val snap = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 450.0) * 0.4
+                    (a * 0.72 + b + snap) * 0.9
+                }
+                ClockTickPreset.RETRO_CRISP_1500 -> {
+                    val a = sin(2.0 * PI * 1500.0 * t) * exp(-t * 130.0)
+                    val b = sin(2.0 * PI * 3100.0 * t) * exp(-t * 200.0) * 0.65
+                    val hit = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 480.0) * 0.5
+                    (a * 0.7 + b + hit) * 0.95
+                }
+                ClockTickPreset.QUARTZ_LIGHT_1680 -> {
+                    sin(2.0 * PI * 1680.0 * t) * exp(-t * 300.0) * 0.68
+                }
+                ClockTickPreset.VINTAGE_CLEAR_2050 -> {
+                    val a = sin(2.0 * PI * 2050.0 * t) * exp(-t * 130.0) * 0.72
+                    val b = sin(2.0 * PI * 4100.0 * t) * exp(-t * 210.0) * 0.42
+                    val tap = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 500.0) * 0.35
+                    (a + b + tap) * 0.85
+                }
+                ClockTickPreset.SWISS_METAL_2550 -> {
+                    val a = sin(2.0 * PI * 2550.0 * t) * exp(-t * 180.0) * 0.72
+                    val snap = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 550.0) * 0.45
+                    (a + snap) * 0.8
+                }
+                ClockTickPreset.CRYSTAL_HIGH_3100 -> {
+                    val a = sin(2.0 * PI * 3100.0 * t) * exp(-t * 145.0) * 0.7
+                    val b = sin(2.0 * PI * 4650.0 * t) * exp(-t * 220.0) * 0.35
+                    (a + b) * 0.78
+                }
+                ClockTickPreset.ULTRA_FINE_3800 -> {
+                    val a = sin(2.0 * PI * 3800.0 * t) * exp(-t * 310.0) * 0.68
+                    val snap = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 650.0) * 0.38
+                    (a + snap) * 0.72
                 }
             }
             val scaled = (sample * vol * 28000.0).coerceIn(-32767.0, 32767.0)
