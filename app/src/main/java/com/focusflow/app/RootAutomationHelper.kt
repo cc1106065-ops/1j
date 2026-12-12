@@ -3,8 +3,8 @@ package com.focusflow.app
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 object RootAutomationHelper {
 
@@ -56,7 +56,7 @@ object RootAutomationHelper {
         withContext(Dispatchers.IO) {
             CalendarHelper.requestSystemSync(context)
         }
-        // 2. 若已获 Root，执行三联极速同步：关Doze休眠 + 刷新GMS实时推送心跳 + 强制立即执行 SyncJobService（绕过5分钟批处理延迟）
+        // 2. 若已获 Root，执行三联极速同步：关 Doze 休眠 + 刷新 GMS 实时推送心跳 + 强制立即执行 SyncJobService
         if (useRoot) {
             val cmd = buildString {
                 if (!dozeWhitelistedOnce) {
@@ -69,7 +69,7 @@ object RootAutomationHelper {
                 append("am broadcast -a com.google.android.intent.action.MCS_HEARTBEAT >/dev/null 2>&1; ")
                 append("am broadcast -a com.google.android.intent.action.GTALK_HEARTBEAT >/dev/null 2>&1; ")
                 append("for jid in \$(dumpsys jobscheduler 2>/dev/null | grep -B 6 'com.android.calendar' | grep -oE 'JOB #1000/[0-9]+' | cut -d/ -f2 | sort -u); do ")
-                append("cmd jobscheduler run -f android "\$jid" >/dev/null 2>&1; done")
+                append("cmd jobscheduler run -f android \$jid >/dev/null 2>&1; done")
             }
             runRootCommand(cmd, timeoutSec = 10L)
         }
@@ -81,21 +81,21 @@ object RootAutomationHelper {
 
     suspend fun silentInstallApkAndRelaunch(apkFile: File): Boolean = withContext(Dispatchers.IO) {
         if (!apkFile.exists() || apkFile.length() <= 0L) return@withContext false
-        val safePath = apkFile.absolutePath.replace("\"", "\\\"")
+        val safePath = apkFile.absolutePath.replace("\"", "")
         // 写入独立脚本并用 setsid 脱离旧 App cgroup，避免覆盖安装瞬间被杀导致无法自动跳回专注时钟
-        val scriptBody = listOf(
-            "#!/system/bin/sh",
-            "sleep 1",
-            "TMP=/data/local/tmp/focusflow_ota.apk",
-            "SIZE=\$(wc -c < \"\$TMP\" 2>/dev/null)",
-            "(cat \"\$TMP\" | cmd package install -r -S \"\$SIZE\" >/dev/null 2>&1 || su 2000 -c \"pm install -r \$TMP\" >/dev/null 2>&1 || pm install -r \"\$TMP\" >/dev/null 2>&1)",
-            "rm -f \"\$TMP\" /data/local/tmp/focus_ota_install.sh",
-            "sleep 2",
-            "am start -n com.focusflow.app/.MainActivity >/dev/null 2>&1 || su 2000 -c \"am start -n com.focusflow.app/.MainActivity\" >/dev/null 2>&1 || monkey -p com.focusflow.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"
-        ).joinToString("\n")
         val launchCmd = buildString {
             append("cp -f \"$safePath\" /data/local/tmp/focusflow_ota.apk && chmod 644 /data/local/tmp/focusflow_ota.apk; ")
-            append("printf '%s\n' "$scriptBody" > /data/local/tmp/focus_ota_install.sh && chmod 755 /data/local/tmp/focus_ota_install.sh; ")
+            append("cat << 'OTA_EOF' > /data/local/tmp/focus_ota_install.sh\n")
+            append("#!/system/bin/sh\n")
+            append("sleep 1\n")
+            append("TMP=/data/local/tmp/focusflow_ota.apk\n")
+            append("SIZE=\$(wc -c < \"\$TMP\" 2>/dev/null)\n")
+            append("(cat \"\$TMP\" | cmd package install -r -S \"\$SIZE\" >/dev/null 2>&1 || su 2000 -c \"pm install -r \$TMP\" >/dev/null 2>&1 || pm install -r \"\$TMP\" >/dev/null 2>&1)\n")
+            append("rm -f \"\$TMP\" /data/local/tmp/focus_ota_install.sh\n")
+            append("sleep 2\n")
+            append("am start -n com.focusflow.app/.MainActivity >/dev/null 2>&1 || su 2000 -c \"am start -n com.focusflow.app/.MainActivity\" >/dev/null 2>&1 || monkey -p com.focusflow.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1\n")
+            append("OTA_EOF\n")
+            append("chmod 755 /data/local/tmp/focus_ota_install.sh; ")
             append("(setsid sh /data/local/tmp/focus_ota_install.sh >/dev/null 2>&1 < /dev/null &) || (nohup sh /data/local/tmp/focus_ota_install.sh >/dev/null 2>&1 < /dev/null &)")
         }
         val (ok, _) = runRootCommand(launchCmd, timeoutSec = 10L)
