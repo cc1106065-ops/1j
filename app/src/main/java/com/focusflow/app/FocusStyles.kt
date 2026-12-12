@@ -2060,15 +2060,6 @@ private fun PureClockOnlyView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // 顶部居中问候语（如「中午好!」）
-        Text(
-            text = data.greeting.ifBlank { "专注时刻!" },
-            fontSize = if (data.isLandscape) 26.sp else 22.sp,
-            fontWeight = FontWeight.Medium,
-            color = defaultSub,
-            maxLines = 1
-        )
-
         // 中部超大时钟主体
         Box(
             modifier = Modifier
@@ -2078,12 +2069,12 @@ private fun PureClockOnlyView(
         ) {
             if (isCardStyle) {
                 val digitSp = when {
-                    isDualCard && data.isLandscape -> 146.sp
-                    isDualCard -> 88.sp
-                    data.isLandscape -> 122.sp
-                    else -> 62.sp
+                    isDualCard && data.isLandscape -> 168.sp
+                    isDualCard -> 96.sp
+                    data.isLandscape -> 138.sp
+                    else -> 68.sp
                 }
-                val cardHeight = if (data.isLandscape) 196.dp else 124.dp
+                val cardHeight = if (data.isLandscape) 232.dp else 142.dp
                 val parts = if (isDualCard) {
                     listOf(data.clockHour, data.clockMinute)
                 } else {
@@ -2120,7 +2111,7 @@ private fun PureClockOnlyView(
                     }
                 }
             } else {
-                val bigSp = if (data.isLandscape) 136.sp else 68.sp
+                val bigSp = if (data.isLandscape) 158.sp else 76.sp
                 Text(
                     text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                     fontSize = bigSp,
