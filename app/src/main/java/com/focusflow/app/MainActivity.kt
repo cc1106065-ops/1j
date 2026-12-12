@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
 
     var onTouchActivityState: ((Boolean) -> Unit)? = null
     var onTouchMoveHeartbeat: (() -> Unit)? = null
+    var onActivityLifecycleActive: ((Boolean) -> Unit)? = null
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
@@ -158,12 +159,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        onActivityLifecycleActive?.invoke(true)
         window.decorView.post { applyImmersiveFullscreen() }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) ==
             PackageManager.PERMISSION_GRANTED
         ) {
             FocusTimerService.startAutoPilot(this)
         }
+    }
+
+    override fun onPause() {
+        onActivityLifecycleActive?.invoke(false)
+        super.onPause()
     }
 
     fun setWindowBrightness(brightness: Float) {
@@ -246,20 +253,22 @@ private fun formatDurationSec(sec: Int): String {
 private fun rememberSyncedClockNowMs(): Long {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
-        var lastSec = System.currentTimeMillis() / 1000L
+        // 提前 35ms 向低延迟连续音频流注入“滴”声，精准抵消 Android 音频输出缓冲延迟，
+        // 使声音到达耳朵的瞬间与屏幕时间秒数 + 倒计时秒数翻页完全合一
+        val audioLeadMs = 35L
         while (true) {
             val cur = System.currentTimeMillis()
-            val curSec = cur / 1000L
-            if (curSec != lastSec) {
-                lastSec = curSec
-                nowMs = cur
-                // 屏幕秒数跳变的同一毫秒触发“滴”声，实现音画零漂移对齐
-                ClockTickEngine.triggerExactSecondTick()
-            } else {
-                nowMs = cur
+            val nextSecMs = ((cur / 1000L) + 1L) * 1000L
+            val preTriggerWait = nextSecMs - audioLeadMs - cur
+            if (preTriggerWait > 0L) {
+                delay(preTriggerWait)
             }
-            val waitMs = (1000L - (System.currentTimeMillis() % 1000L)).coerceIn(8L, 1000L)
-            delay(waitMs)
+            ClockTickEngine.triggerExactSecondTick()
+            val visualWait = nextSecMs - System.currentTimeMillis()
+            if (visualWait > 0L) {
+                delay(visualWait)
+            }
+            nowMs = System.currentTimeMillis().coerceAtLeast(nextSecMs)
         }
     }
     return nowMs
@@ -566,8 +575,8 @@ fun FocusFlowApp() {
         }
     }
 
-    // 支架三向轻碰动作回调（往上戳 / 往下戳 / 戳中间灵动岛，支持独立开关滴滴声与震动反馈）
-    val onStandTriggeredState = rememberUpdatedState<(PokeDirection) -> Unit> { dir ->
+    // 统一手势动作执行器（支架轻碰 + 前置摄像头隔空挥手共用）
+    val executeTouchAction: (TouchAction, String) -> Unit = { action, prefix ->
         if (focusSettings.pokeFeedbackBeep) {
             val tickPreset = ClockTickPreset.entries[focusSettings.tickSoundIndex.coerceIn(0, ClockTickPreset.entries.lastIndex)]
             ClockTickEngine.previewOnce(tickPreset)
@@ -580,17 +589,6 @@ fun FocusFlowApp() {
                 count = 1,
                 amplitudePercent = focusSettings.vibrateAmplitude
             )
-        }
-        val actionIdx = when (dir) {
-            PokeDirection.UP -> focusSettings.pokeUpActionIndex
-            PokeDirection.DOWN -> focusSettings.pokeDownActionIndex
-            PokeDirection.CENTER -> focusSettings.pokeCenterActionIndex
-        }
-        val action = TouchAction.entries[actionIdx.coerceIn(0, TouchAction.entries.lastIndex)]
-        val prefix = when (dir) {
-            PokeDirection.UP -> "↑ 往上戳"
-            PokeDirection.DOWN -> "↓ 往下戳"
-            PokeDirection.CENTER -> "● 戳正面/边框"
         }
         when (action) {
             TouchAction.TOGGLE_SOUND -> {
@@ -690,6 +688,83 @@ fun FocusFlowApp() {
         }
     }
 
+    // 支架三向轻碰动作回调（往上戳 / 往下戳 / 戳正面边框）
+    val onStandTriggeredState = rememberUpdatedState<(PokeDirection) -> Unit> { dir ->
+        val actionIdx = when (dir) {
+            PokeDirection.UP -> focusSettings.pokeUpActionIndex
+            PokeDirection.DOWN -> focusSettings.pokeDownActionIndex
+            PokeDirection.CENTER -> focusSettings.pokeCenterActionIndex
+        }
+        val action = TouchAction.entries[actionIdx.coerceIn(0, TouchAction.entries.lastIndex)]
+        val prefix = when (dir) {
+            PokeDirection.UP -> "↑ 往上戳"
+            PokeDirection.DOWN -> "↓ 往下戳"
+            PokeDirection.CENTER -> "● 戳正面/边框"
+        }
+        executeTouchAction(action, prefix)
+    }
+
+    // 前置摄像头隔空挥手动作回调（从右往左 / 从下往上 / 从左往右）
+    val onAirWaveTriggeredState = rememberUpdatedState<(AirWaveDirection) -> Unit> { dir ->
+        val actionIdx = when (dir) {
+            AirWaveDirection.RIGHT_TO_LEFT -> focusSettings.airWaveRightToLeftActionIndex
+            AirWaveDirection.BOTTOM_TO_TOP -> focusSettings.airWaveBottomToTopActionIndex
+            AirWaveDirection.LEFT_TO_RIGHT -> focusSettings.airWaveLeftToRightActionIndex
+        }
+        val action = TouchAction.entries[actionIdx.coerceIn(0, TouchAction.entries.lastIndex)]
+        val prefix = when (dir) {
+            AirWaveDirection.RIGHT_TO_LEFT -> "← 右往左挥"
+            AirWaveDirection.BOTTOM_TO_TOP -> "↑ 下往上挥"
+            AirWaveDirection.LEFT_TO_RIGHT -> "→ 左往右挥"
+        }
+        executeTouchAction(action, prefix)
+    }
+
+    val airWaveDetector = remember {
+        AirWaveGestureDetector(context) { dir ->
+            onAirWaveTriggeredState.value.invoke(dir)
+        }
+    }
+    val airWaveStatus by airWaveDetector.status.collectAsState()
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            updateSettings(focusSettings.copy(airWaveEnabled = true))
+            airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+            toastMessage = "前置摄像头隔空挥手感应已开启"
+        } else {
+            updateSettings(focusSettings.copy(airWaveEnabled = false))
+            airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+            toastMessage = "未获得摄像头权限，无法开启隔空挥手"
+        }
+    }
+
+    LaunchedEffect(
+        focusSettings.airWaveEnabled,
+        focusSettings.airWaveSensitivity,
+        focusSettings.airWaveFlipHorizontal,
+        rootGranted
+    ) {
+        if (focusSettings.airWaveEnabled) {
+            var hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!hasCam && rootGranted) {
+                RootAutomationHelper.grantCameraPermissionWithRoot(context.packageName)
+                hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+            if (hasCam) {
+                airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+            } else {
+                cameraPermLauncher.launch(Manifest.permission.CAMERA)
+            }
+        } else {
+            airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+        }
+    }
+
     val motionDetector = remember {
         StandMotionDetector(context) { dir ->
             onStandTriggeredState.value.invoke(dir)
@@ -700,18 +775,24 @@ fun FocusFlowApp() {
     LaunchedEffect(focusSettings.motionEnabled, focusSettings.motionSensitivity) {
         motionDetector.updateConfig(focusSettings.motionEnabled, focusSettings.motionSensitivity)
     }
-    DisposableEffect(context, motionDetector) {
+    DisposableEffect(context, motionDetector, airWaveDetector) {
         val act = context as? MainActivity
         act?.onTouchActivityState = { touching ->
             motionDetector.onScreenTouchActive(touching)
+            airWaveDetector.setTouchPaused(touching)
         }
         act?.onTouchMoveHeartbeat = {
             motionDetector.onScreenTouchMove()
         }
+        act?.onActivityLifecycleActive = { active ->
+            airWaveDetector.setLifecycleActive(active)
+        }
         onDispose {
             act?.onTouchActivityState = null
             act?.onTouchMoveHeartbeat = null
+            act?.onActivityLifecycleActive = null
             motionDetector.stopListening()
+            airWaveDetector.release()
         }
     }
 
@@ -1118,9 +1199,32 @@ fun FocusFlowApp() {
                 isSoundPlaying = isSoundPlaying,
                 motionState = motionState,
                 voiceStatus = voiceStatus,
+                airWaveStatus = airWaveStatus,
                 latestRelease = latestRelease,
                 onReleaseFound = { latestRelease = it },
                 onChange = updateSettings,
+                onToggleAirWave = { wantOn ->
+                    if (!wantOn) {
+                        updateSettings(focusSettings.copy(airWaveEnabled = false))
+                        airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+                    } else {
+                        appCoroutineScope.launch {
+                            var hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                PackageManager.PERMISSION_GRANTED
+                            if (!hasCam && rootGranted) {
+                                RootAutomationHelper.grantCameraPermissionWithRoot(context.packageName)
+                                hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                    PackageManager.PERMISSION_GRANTED
+                            }
+                            if (hasCam) {
+                                updateSettings(focusSettings.copy(airWaveEnabled = true))
+                                airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+                            } else {
+                                cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        }
+                    }
+                },
                 onToggleVoice = { wantOn ->
                     if (!wantOn) {
                         updateSettings(focusSettings.copy(voiceEnabled = false))
@@ -1641,6 +1745,7 @@ fun FocusScreen(
                     queue = queue,
                     scheduleIdx = scheduleIdx,
                     targetIndex = targetIndex,
+                    syncedNowMs = syncedNowMs,
                     clockH = clockH,
                     clockM = clockM,
                     clockS = clockS,
@@ -1766,6 +1871,7 @@ private fun buildDisplayData(
     queue: List<QueuedTask>,
     scheduleIdx: Int,
     targetIndex: Int,
+    syncedNowMs: Long,
     clockH: String,
     clockM: String,
     clockS: String,
@@ -1774,13 +1880,36 @@ private fun buildDisplayData(
     ambientMeta: AmbientClockMeta,
     weatherText: String
 ): FocusDisplayData {
+    // 统一以同一整秒 syncedSec 同时驱动「当前时间秒数」与「倒计时秒数」，确保同帧 0ms 零漂移跳变
+    val syncedSec = syncedNowMs / 1000L
+
     if (timerState.isManualMode && timerState.currentIndex !in queue.indices) {
         val mins = (timerState.totalSeconds / 60).coerceAtLeast(1)
+        val (cdText, liveProg, showOvertime) = if (timerState.isRunning && timerState.targetEndEpochMs > 0L) {
+            val diff = (timerState.targetEndEpochMs / 1000L) - syncedSec
+            if (diff > 0L) {
+                Triple(
+                    formatDurationSec(diff.toInt()),
+                    (diff.toFloat() / timerState.totalSeconds.coerceAtLeast(1)).coerceIn(0f, 1f),
+                    false
+                )
+            } else if (timerState.isOvertime) {
+                Triple("+${formatDurationSec((-diff).coerceAtLeast(1L).toInt())}", 0f, true)
+            } else {
+                Triple("00:00", 0f, false)
+            }
+        } else {
+            Triple(
+                if (timerState.isOvertime) "+${formatDurationSec(timerState.overtimeSeconds)}" else formatDurationSec(timerState.remainingSeconds),
+                timerState.progress,
+                timerState.isOvertime
+            )
+        }
         return FocusDisplayData(
             title = timerState.taskTitle,
-            timeRangeLine = if (timerState.isOvertime) "已超额专注 · 随时可结束" else "${timerState.timeRange} · ${mins}分钟",
-            countdownText = if (timerState.isOvertime) "+${formatDurationSec(timerState.overtimeSeconds)}" else formatDurationSec(timerState.remainingSeconds),
-            progress = timerState.progress,
+            timeRangeLine = if (showOvertime) "已超额专注 · 随时可结束" else "${timerState.timeRange} · ${mins}分钟",
+            countdownText = cdText,
+            progress = liveProg,
             showProgress = true,
             clockHour = clockH,
             clockMinute = clockM,
@@ -1819,18 +1948,41 @@ private fun buildDisplayData(
     val task = queue[scheduleIdx]
     val isThisActive = timerState.isRunning && timerState.taskId == task.id
     val isThisWaiting = !timerState.isRunning && timerState.isWaitingUpcoming && timerState.taskId == task.id
-    val displaySec = when {
-        isThisActive -> timerState.remainingSeconds
-        isThisWaiting -> timerState.secondsUntilUpcoming
-        else -> task.durationSeconds
-    }
     val mins = (task.durationSeconds / 60).coerceAtLeast(1)
+
+    val (cdText, liveProg, rangeLine) = when {
+        isThisActive -> {
+            val endMs = if (timerState.targetEndEpochMs > 0L) timerState.targetEndEpochMs else task.endMillis
+            val diff = (endMs / 1000L) - syncedSec
+            if (diff > 0L) {
+                Triple(
+                    formatDurationSec(diff.toInt()),
+                    (diff.toFloat() / timerState.totalSeconds.coerceAtLeast(1)).coerceIn(0f, 1f),
+                    "${task.timeRange} · ${mins}分钟"
+                )
+            } else if (timerState.isManualMode && timerState.isOvertime) {
+                Triple(
+                    "+${formatDurationSec((-diff).coerceAtLeast(1L).toInt())}",
+                    0f,
+                    "已超额专注 · 随时可结束"
+                )
+            } else {
+                Triple("00:00", 0f, "${task.timeRange} · ${mins}分钟")
+            }
+        }
+        isThisWaiting -> {
+            val startMs = if (timerState.upcomingStartEpochMs > 0L) timerState.upcomingStartEpochMs else task.startMillis
+            val waitSec = ((startMs / 1000L) - syncedSec).coerceAtLeast(0L).toInt()
+            Triple(formatDurationSec(waitSec), 0f, "${task.timeRange} · ${mins}分钟")
+        }
+        else -> Triple(formatDurationSec(task.durationSeconds), 0f, "${task.timeRange} · ${mins}分钟")
+    }
 
     return FocusDisplayData(
         title = task.title,
-        timeRangeLine = "${task.timeRange} · ${mins}分钟",
-        countdownText = formatDurationSec(displaySec),
-        progress = if (isThisActive) timerState.progress else 0f,
+        timeRangeLine = rangeLine,
+        countdownText = cdText,
+        progress = liveProg,
         showProgress = isThisActive,
         clockHour = clockH,
         clockMinute = clockM,

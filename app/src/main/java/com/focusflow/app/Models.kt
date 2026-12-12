@@ -104,7 +104,14 @@ data class FocusSettings(
     // 倒计时结束自动转入超额正计时 (Overtime)
     val overtimeEnabled: Boolean = true,
     // OTA 自动检测间隔（秒：10 / 60 / 300 / 900）
-    val otaIntervalSeconds: Int = 60
+    val otaIntervalSeconds: Int = 60,
+    // 前置摄像头隔空挥手感应（3 个方向独立自定义动作）
+    val airWaveEnabled: Boolean = false,
+    val airWaveSensitivity: Int = 1, // 0=低, 1=中(推荐), 2=高
+    val airWaveRightToLeftActionIndex: Int = 11, // 默认从右往左挥：查看今日全部日程
+    val airWaveLeftToRightActionIndex: Int = 5, // 默认从左往右挥：切换下一套界面规格
+    val airWaveBottomToTopActionIndex: Int = 0, // 默认从下往上挥：开关当前专注声音
+    val airWaveFlipHorizontal: Boolean = false // 左右方向镜像反转（适配特殊前摄安装方向）
 )
 
 data class TimerState(
@@ -121,7 +128,9 @@ data class TimerState(
     val queue: List<QueuedTask> = emptyList(),
     val currentIndex: Int = -1,
     val isOvertime: Boolean = false,
-    val overtimeSeconds: Int = 0
+    val overtimeSeconds: Int = 0,
+    val targetEndEpochMs: Long = 0L,
+    val upcomingStartEpochMs: Long = 0L
 ) {
     val progress: Float
         get() = if (totalSeconds > 0 && isRunning) {

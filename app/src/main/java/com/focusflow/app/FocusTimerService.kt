@@ -138,6 +138,7 @@ class FocusTimerService : Service() {
     private var manualTotalSec: Int = 0
     private var manualRemainSec: Int = 0
     private var manualEndElapsed: Long = 0L
+    private var manualEndEpochMs: Long = 0L
 
     private var lastNotifTitle: String = ""
     private var lastNotifText: String = ""
@@ -192,7 +193,9 @@ class FocusTimerService : Service() {
                 manualRange = intent.getStringExtra(EXTRA_RANGE) ?: ""
                 manualTotalSec = intent.getIntExtra(EXTRA_SECONDS, 60).coerceAtLeast(1)
                 manualRemainSec = manualTotalSec
-                manualEndElapsed = SystemClock.elapsedRealtime() + manualTotalSec * 1000L
+                val nowEpochSecFloor = (System.currentTimeMillis() / 1000L) * 1000L
+                manualEndEpochMs = nowEpochSecFloor + manualTotalSec * 1000L
+                manualEndElapsed = SystemClock.elapsedRealtime() + (manualEndEpochMs - System.currentTimeMillis()).coerceAtLeast(1000L)
                 startForeground(NOTIF_ID, buildNotification(manualTitle, "$manualRange · 剩余 ${formatSec(manualRemainSec)}"))
                 ensureEngineRunning()
             }
@@ -204,7 +207,9 @@ class FocusTimerService : Service() {
             ACTION_RESUME_MANUAL -> {
                 if (manualMode && manualPaused && manualRemainSec > 0) {
                     manualPaused = false
-                    manualEndElapsed = SystemClock.elapsedRealtime() + manualRemainSec * 1000L
+                    val nowEpochSecFloor = (System.currentTimeMillis() / 1000L) * 1000L
+                    manualEndEpochMs = nowEpochSecFloor + manualRemainSec * 1000L
+                    manualEndElapsed = SystemClock.elapsedRealtime() + (manualEndEpochMs - System.currentTimeMillis()).coerceAtLeast(1000L)
                 }
             }
             ACTION_RETURN_AUTO -> {
@@ -250,7 +255,8 @@ class FocusTimerService : Service() {
                 }
 
                 tick++
-                delay(1000L)
+                val alignWaitMs = (1000L - (System.currentTimeMillis() % 1000L)).coerceIn(20L, 1000L)
+                delay(alignWaitMs)
             }
         }
     }
@@ -314,7 +320,8 @@ class FocusTimerService : Service() {
                         queue = cachedQueue,
                         currentIndex = matchedIdx,
                         isOvertime = true,
-                        overtimeSeconds = overSec
+                        overtimeSeconds = overSec,
+                        targetEndEpochMs = manualEndEpochMs
                     )
                 )
                 updateNotificationIfChanged(manualTitle, "已超额专注 +${formatSec(overSec)}")
@@ -334,7 +341,8 @@ class FocusTimerService : Service() {
                         isWaitingUpcoming = false,
                         secondsUntilUpcoming = 0,
                         queue = cachedQueue,
-                        currentIndex = matchedIdx
+                        currentIndex = matchedIdx,
+                        targetEndEpochMs = manualEndEpochMs
                     )
                 )
                 val status = if (manualPaused) "已暂停 · ${formatSec(manualRemainSec)}" else "剩余 ${formatSec(manualRemainSec)}"
@@ -363,7 +371,8 @@ class FocusTimerService : Service() {
                     isWaitingUpcoming = false,
                     secondsUntilUpcoming = 0,
                     queue = cachedQueue,
-                    currentIndex = activeIdx
+                    currentIndex = activeIdx,
+                    targetEndEpochMs = active.endMillis
                 )
             )
             updateNotificationIfChanged(
@@ -391,7 +400,8 @@ class FocusTimerService : Service() {
                     isWaitingUpcoming = true,
                     secondsUntilUpcoming = waitSec,
                     queue = cachedQueue,
-                    currentIndex = upcomingIdx
+                    currentIndex = upcomingIdx,
+                    upcomingStartEpochMs = next.startMillis
                 )
             )
             updateNotificationIfChanged(

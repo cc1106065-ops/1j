@@ -75,7 +75,13 @@ fun loadFocusSettings(context: Context): FocusSettings {
         mixLayer2PresetIndex = p.getInt("set_mix2_idx", -1),
         mixLayer2Volume = p.getFloat("set_mix2_vol", 0.30f).coerceIn(0.05f, 1.0f),
         overtimeEnabled = p.getBoolean("set_overtime_on", true),
-        otaIntervalSeconds = p.getInt("set_ota_interval", 60).coerceAtLeast(10)
+        otaIntervalSeconds = p.getInt("set_ota_interval", 60).coerceAtLeast(10),
+        airWaveEnabled = p.getBoolean("set_airwave_on", false),
+        airWaveSensitivity = p.getInt("set_airwave_sens", 1).coerceIn(0, 2),
+        airWaveRightToLeftActionIndex = p.getInt("set_airwave_rtl_act", 11).coerceIn(0, TouchAction.entries.lastIndex),
+        airWaveLeftToRightActionIndex = p.getInt("set_airwave_ltr_act", 5).coerceIn(0, TouchAction.entries.lastIndex),
+        airWaveBottomToTopActionIndex = p.getInt("set_airwave_btt_act", 0).coerceIn(0, TouchAction.entries.lastIndex),
+        airWaveFlipHorizontal = p.getBoolean("set_airwave_flip_h", false)
     )
 }
 
@@ -117,13 +123,19 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putFloat("set_mix2_vol", s.mixLayer2Volume)
         .putBoolean("set_overtime_on", s.overtimeEnabled)
         .putInt("set_ota_interval", s.otaIntervalSeconds)
+        .putBoolean("set_airwave_on", s.airWaveEnabled)
+        .putInt("set_airwave_sens", s.airWaveSensitivity)
+        .putInt("set_airwave_rtl_act", s.airWaveRightToLeftActionIndex)
+        .putInt("set_airwave_ltr_act", s.airWaveLeftToRightActionIndex)
+        .putInt("set_airwave_btt_act", s.airWaveBottomToTopActionIndex)
+        .putBoolean("set_airwave_flip_h", s.airWaveFlipHorizontal)
         .apply()
 }
 
 private enum class SettingsTab(val label: String) {
     SOUND("20种声景"),
     TICK_VIB("滴滴与振动"),
-    MOTION("轻碰与语音"),
+    MOTION("手势与语音"),
     SYSTEM("亮度与更新")
 }
 
@@ -135,10 +147,12 @@ fun FocusSettingsPanel(
     isSoundPlaying: Boolean,
     motionState: StandMotionState,
     voiceStatus: String,
+    airWaveStatus: String,
     latestRelease: ReleaseInfo?,
     onReleaseFound: (ReleaseInfo?) -> Unit,
     onChange: (FocusSettings) -> Unit,
     onToggleVoice: (Boolean) -> Unit,
+    onToggleAirWave: (Boolean) -> Unit,
     onToggleSound: () -> Unit,
     onSelectSoundAndPlay: (Int) -> Unit,
     onClose: () -> Unit
@@ -223,8 +237,10 @@ fun FocusSettingsPanel(
                     settings = settings,
                     motionState = motionState,
                     voiceStatus = voiceStatus,
+                    airWaveStatus = airWaveStatus,
                     onChange = onChange,
-                    onToggleVoice = onToggleVoice
+                    onToggleVoice = onToggleVoice,
+                    onToggleAirWave = onToggleAirWave
                 )
                 SettingsTab.SYSTEM -> SystemUpdateSection(
                     context = context,
@@ -433,9 +449,166 @@ private fun MotionAndVoiceSection(
     settings: FocusSettings,
     motionState: StandMotionState,
     voiceStatus: String,
+    airWaveStatus: String,
     onChange: (FocusSettings) -> Unit,
-    onToggleVoice: (Boolean) -> Unit
+    onToggleVoice: (Boolean) -> Unit,
+    onToggleAirWave: (Boolean) -> Unit
 ) {
+    // 前置摄像头隔空挥手感应卡片（从右往左 / 从下往上 / 从左往右 3 方向独立定制）
+    var editingAirDir by remember { mutableStateOf(AirWaveDirection.RIGHT_TO_LEFT) }
+    var expandAirActions by remember { mutableStateOf(false) }
+    val rtlTitle = TouchAction.entries[settings.airWaveRightToLeftActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+    val bttTitle = TouchAction.entries[settings.airWaveBottomToTopActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+    val ltrTitle = TouchAction.entries[settings.airWaveLeftToRightActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("隔空挥手感应（前置摄像头）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("状态：$airWaveStatus（有 Root 自动授摄像头权限）", fontSize = 11.sp, color = PanelAccent, fontWeight = FontWeight.Medium)
+            }
+            Switch(
+                checked = settings.airWaveEnabled,
+                onCheckedChange = onToggleAirWave
+            )
+        }
+        Text(
+            text = "在摄像头前 10~35cm 处挥手即可免触控触发，内置 1.1 秒防回手冷却与强光过滤（退后台自动释放前摄）",
+            fontSize = 11.sp,
+            color = PanelSub
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("灵敏度", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+            listOf("低（防误触）", "中（推荐）", "高（轻挥）").forEachIndexed { idx, label ->
+                val active = settings.airWaveSensitivity == idx
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) PanelInk else Color.White)
+                        .border(1.dp, if (active) PanelInk else Color(0xFFDDDDDF), RoundedCornerShape(50))
+                        .clickable { onChange(settings.copy(airWaveSensitivity = idx)) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(label, fontSize = 11.sp, color = if (active) Color.White else PanelInk)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("左右挥手方向反转", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("若实测左挥与右挥正好相反，打开此项即可修正", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.airWaveFlipHorizontal,
+                onCheckedChange = { onChange(settings.copy(airWaveFlipHorizontal = it)) }
+            )
+        }
+
+        Text("点击下方方向可分别设置功能（15 种任选）：", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                AirWaveDirection.RIGHT_TO_LEFT to "← 右往左挥\n$rtlTitle",
+                AirWaveDirection.BOTTOM_TO_TOP to "↑ 下往上挥\n$bttTitle",
+                AirWaveDirection.LEFT_TO_RIGHT to "→ 左往右挥\n$ltrTitle"
+            ).forEach { (dir, label) ->
+                val active = expandAirActions && editingAirDir == dir
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) PanelInk else Color.White)
+                        .border(1.dp, if (active) PanelInk else Color(0xFFDDDDDF), RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (expandAirActions && editingAirDir == dir) {
+                                expandAirActions = false
+                            } else {
+                                editingAirDir = dir
+                                expandAirActions = true
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (active) Color.White else PanelInk,
+                        maxLines = 2
+                    )
+                }
+            }
+        }
+
+        if (expandAirActions) {
+            val curAirIdx = when (editingAirDir) {
+                AirWaveDirection.RIGHT_TO_LEFT -> settings.airWaveRightToLeftActionIndex
+                AirWaveDirection.BOTTOM_TO_TOP -> settings.airWaveBottomToTopActionIndex
+                AirWaveDirection.LEFT_TO_RIGHT -> settings.airWaveLeftToRightActionIndex
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                TouchAction.entries.forEachIndexed { idx, action ->
+                    val selected = idx == curAirIdx
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) Color(0xFFF1EEFF) else Color.White)
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) PanelAccent else Color(0xFFE6E6EE),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                when (editingAirDir) {
+                                    AirWaveDirection.RIGHT_TO_LEFT -> onChange(settings.copy(airWaveRightToLeftActionIndex = idx))
+                                    AirWaveDirection.BOTTOM_TO_TOP -> onChange(settings.copy(airWaveBottomToTopActionIndex = idx))
+                                    AirWaveDirection.LEFT_TO_RIGHT -> onChange(settings.copy(airWaveLeftToRightActionIndex = idx))
+                                }
+                                expandAirActions = false
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${idx + 1}. ${action.title}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                            Text(action.desc, fontSize = 10.sp, color = PanelSub)
+                        }
+                        if (selected) {
+                            Text("已选", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PanelAccent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // 语音指令控制卡片
     Column(
         modifier = Modifier

@@ -85,6 +85,15 @@ object RootAutomationHelper {
         ok && out.contains("YES")
     }
 
+    suspend fun grantCameraPermissionWithRoot(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        val safePkg = packageName.replace("\"", "")
+        val (ok, _) = runRootCommand(
+            "cmd package grant $safePkg android.permission.CAMERA >/dev/null 2>&1 || su 2000 -c \"pm grant $safePkg android.permission.CAMERA\" >/dev/null 2>&1",
+            timeoutSec = 6L
+        )
+        ok
+    }
+
     suspend fun forceRefreshGoogleCalendar(context: Context, useRoot: Boolean) {
         // 1. 触发 Android 系统级日历云端同步（支持所有谷歌账号）
         withContext(Dispatchers.IO) {
