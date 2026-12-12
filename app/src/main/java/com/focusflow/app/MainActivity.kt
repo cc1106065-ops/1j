@@ -2477,8 +2477,7 @@ private fun TodoPeekList(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "暂无今日任务
-点「+ 加任务」添加拿快递、退货等事项",
+                text = "暂无今日任务\n点「+ 加任务」添加拿快递、退货等事项",
                 fontSize = 14.sp,
                 color = SubGray,
                 textAlign = TextAlign.Center
