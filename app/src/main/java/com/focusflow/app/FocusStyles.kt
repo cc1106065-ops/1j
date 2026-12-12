@@ -931,14 +931,32 @@ private fun Style5WhiteFlipClock(
     ) {
         Row(
             modifier = Modifier.elementTransform(config.clock),
-            horizontalArrangement = Arrangement.spacedBy(if (data.isLandscape) 16.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (data.isLandscape) 10.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val w = if (data.isLandscape) 152.dp else 104.dp
-            val h = if (data.isLandscape) 148.dp else 116.dp
-            val fs = if (data.isLandscape) 86.sp else 58.sp
+            val w = if (data.isLandscape) 148.dp else 88.dp
+            val h = if (data.isLandscape) 148.dp else 110.dp
+            val fs = if (data.isLandscape) 86.sp else 52.sp
+            val colonFs = if (data.isLandscape) 66.sp else 40.sp
+            val colonColor = clockColor.copy(alpha = 0.78f)
+            val colonLift = if (data.isLandscape) 8.dp else 5.dp
+
             LightFlipCard(data.clockHour, w, h, fs, clockColor, darkBg)
+            Text(
+                text = ":",
+                fontSize = colonFs,
+                fontWeight = FontWeight.Black,
+                color = colonColor,
+                modifier = Modifier.padding(bottom = colonLift)
+            )
             LightFlipCard(data.clockMinute, w, h, fs, clockColor, darkBg)
+            Text(
+                text = ":",
+                fontSize = colonFs,
+                fontWeight = FontWeight.Black,
+                color = colonColor,
+                modifier = Modifier.padding(bottom = colonLift)
+            )
             LightFlipCard(data.clockSecond, w, h, fs, clockColor, darkBg)
         }
 
