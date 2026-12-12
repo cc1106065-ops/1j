@@ -4,7 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.withTimeoutOrNull
 
 object RootAutomationHelper {
 
@@ -31,14 +31,16 @@ object RootAutomationHelper {
                 process = ProcessBuilder("su", "-c", command)
                     .redirectErrorStream(true)
                     .start()
-                val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
-                if (!finished) {
-                    process.destroyForcibly()
+                val result = withTimeoutOrNull(timeoutSec * 1000L) {
+                    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+                    val code = process.waitFor()
+                    Pair(code == 0, output)
+                }
+                if (result == null) {
+                    process.destroy()
                     return@withContext Pair(false, "命令执行超时")
                 }
-                val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-                val code = process.exitValue()
-                Pair(code == 0, output)
+                result
             } catch (e: Exception) {
                 Pair(false, e.message ?: "无法调用 su")
             } finally {

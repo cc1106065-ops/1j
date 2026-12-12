@@ -821,8 +821,8 @@ private fun SystemUpdateSection(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(PanelCardBg)
-            .border(1.dp, PanelBorder, RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .border(1.dp, Color(0xFFE6E6EE), RoundedCornerShape(16.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
