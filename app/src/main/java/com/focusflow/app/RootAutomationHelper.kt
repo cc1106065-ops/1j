@@ -56,19 +56,22 @@ object RootAutomationHelper {
         withContext(Dispatchers.IO) {
             CalendarHelper.requestSystemSync(context)
         }
-        // 2. 若已获 Root，唤醒谷歌日历与 GMS 同步服务并加入 Doze 白名单，防止 ColorOS 休眠断同步
+        // 2. 若已获 Root，执行三联极速同步：关Doze休眠 + 刷新GMS实时推送心跳 + 强制立即执行 SyncJobService（绕过5分钟批处理延迟）
         if (useRoot) {
             val cmd = buildString {
                 if (!dozeWhitelistedOnce) {
+                    append("dumpsys deviceidle disable >/dev/null 2>&1; ")
                     append("dumpsys deviceidle whitelist +com.google.android.calendar +com.focusflow.app +com.google.android.gms +com.android.providers.calendar >/dev/null 2>&1; ")
                     dozeWhitelistedOnce = true
                 }
                 append("am set-standby-bucket com.google.android.calendar active >/dev/null 2>&1; ")
                 append("am set-standby-bucket com.google.android.gms active >/dev/null 2>&1; ")
-                append("am set-standby-bucket com.focusflow.app active >/dev/null 2>&1; ")
-                append("cmd content call --uri content://com.android.calendar --method sync >/dev/null 2>&1 || true")
+                append("am broadcast -a com.google.android.intent.action.MCS_HEARTBEAT >/dev/null 2>&1; ")
+                append("am broadcast -a com.google.android.intent.action.GTALK_HEARTBEAT >/dev/null 2>&1; ")
+                append("for jid in \$(dumpsys jobscheduler 2>/dev/null | grep -B 6 'com.android.calendar' | grep -oE 'JOB #1000/[0-9]+' | cut -d/ -f2 | sort -u); do ")
+                append("cmd jobscheduler run -f android "\$jid" >/dev/null 2>&1; done")
             }
-            runRootCommand(cmd, timeoutSec = 8L)
+            runRootCommand(cmd, timeoutSec = 10L)
         }
         // 3. 立即刷新专注时钟本地日程队列
         withContext(Dispatchers.Main) {

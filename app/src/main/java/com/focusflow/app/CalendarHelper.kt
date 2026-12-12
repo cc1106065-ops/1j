@@ -20,6 +20,8 @@ object CalendarHelper {
         val extras = Bundle().apply {
             putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
             putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+            putBoolean(ContentResolver.SYNC_EXTRAS_IGNORE_BACKOFF, true)
+            putBoolean(ContentResolver.SYNC_EXTRAS_IGNORE_SETTINGS, true)
         }
         val accounts = mutableSetOf<Pair<String, String>>()
         try {
