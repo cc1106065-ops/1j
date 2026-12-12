@@ -112,7 +112,7 @@ data class FocusSettings(
     val airWaveLeftToRightActionIndex: Int = 5, // 默认从左往右挥：切换下一套界面规格
     val airWaveBottomToTopActionIndex: Int = 0, // 默认从下往上挥：开关当前专注声音
     val airWaveFlipHorizontal: Boolean = false, // 左右方向镜像反转（适配特殊前摄安装方向）
-    val airWaveProximityGuard: Boolean = true // 红外近距防误触双保险（推荐默认开启，杜绝站起/走动误触）
+    val airWaveProximityGuard: Boolean = false // 红外近距防误触双保险（推荐默认开启，杜绝站起/走动误触）
 )
 
 data class TimerState(

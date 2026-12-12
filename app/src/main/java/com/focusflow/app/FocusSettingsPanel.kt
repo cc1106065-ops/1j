@@ -82,7 +82,7 @@ fun loadFocusSettings(context: Context): FocusSettings {
         airWaveLeftToRightActionIndex = p.getInt("set_airwave_ltr_act", 5).coerceIn(0, TouchAction.entries.lastIndex),
         airWaveBottomToTopActionIndex = p.getInt("set_airwave_btt_act", 0).coerceIn(0, TouchAction.entries.lastIndex),
         airWaveFlipHorizontal = p.getBoolean("set_airwave_flip_h", false),
-        airWaveProximityGuard = p.getBoolean("set_airwave_prox_guard", true)
+        airWaveProximityGuard = p.getBoolean("set_airwave_prox_guard_v2", false)
     )
 }
 
@@ -130,7 +130,7 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_airwave_ltr_act", s.airWaveLeftToRightActionIndex)
         .putInt("set_airwave_btt_act", s.airWaveBottomToTopActionIndex)
         .putBoolean("set_airwave_flip_h", s.airWaveFlipHorizontal)
-        .putBoolean("set_airwave_prox_guard", s.airWaveProximityGuard)
+        .putBoolean("set_airwave_prox_guard_v2", s.airWaveProximityGuard)
         .apply()
 }
 
@@ -518,8 +518,8 @@ private fun MotionAndVoiceSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("红外近距防误触双保险（推荐）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
-                Text("开启后手需贴近前摄附近（~5~10cm）挥过，站起/拿水杯/路过 0 误触", fontSize = 10.sp, color = PanelSub)
+                Text("极严贴近模式（仅限 5cm 内）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("默认关闭以支持 30cm 隔空轻挥；若环境人多走动可开启此项", fontSize = 10.sp, color = PanelSub)
             }
             Switch(
                 checked = settings.airWaveProximityGuard,
