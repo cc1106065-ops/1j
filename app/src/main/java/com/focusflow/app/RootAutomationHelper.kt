@@ -79,23 +79,23 @@ object RootAutomationHelper {
     suspend fun silentInstallApkAndRelaunch(apkFile: File): Boolean = withContext(Dispatchers.IO) {
         if (!apkFile.exists() || apkFile.length() <= 0L) return@withContext false
         val safePath = apkFile.absolutePath.replace("\"", "\\\"")
-        // 兼容 Android 10 (cmd package install -r -S) 与旧版 pm install，安装完成后自动重新拉起专注时钟
-        val installScript = buildString {
-            append("APK=\"$safePath\"; ")
-            append("TMP=\"/data/local/tmp/focusflow_ota.apk\"; ")
-            append("cp -f \"\$APK\" \"\$TMP\" && chmod 644 \"\$TMP\"; ")
-            append("SIZE=\$(wc -c < \"\$TMP\" 2>/dev/null); ")
-            append("nohup sh -c '")
-            append("sleep 1; ")
-            append("(cat \"/data/local/tmp/focusflow_ota.apk\" | cmd package install -r -S '\"\${SIZE}\"' >/dev/null 2>&1 ")
-            append("|| su 2000 -c \"pm install -r /data/local/tmp/focusflow_ota.apk\" >/dev/null 2>&1 ")
-            append("|| pm install -r /data/local/tmp/focusflow_ota.apk >/dev/null 2>&1); ")
-            append("rm -f /data/local/tmp/focusflow_ota.apk; ")
-            append("sleep 1; ")
-            append("monkey -p com.focusflow.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1")
-            append("' >/dev/null 2>&1 &")
+        // 写入独立脚本并用 setsid 脱离旧 App cgroup，避免覆盖安装瞬间被杀导致无法自动跳回专注时钟
+        val scriptBody = listOf(
+            "#!/system/bin/sh",
+            "sleep 1",
+            "TMP=/data/local/tmp/focusflow_ota.apk",
+            "SIZE=\$(wc -c < \"\$TMP\" 2>/dev/null)",
+            "(cat \"\$TMP\" | cmd package install -r -S \"\$SIZE\" >/dev/null 2>&1 || su 2000 -c \"pm install -r \$TMP\" >/dev/null 2>&1 || pm install -r \"\$TMP\" >/dev/null 2>&1)",
+            "rm -f \"\$TMP\" /data/local/tmp/focus_ota_install.sh",
+            "sleep 2",
+            "am start -n com.focusflow.app/.MainActivity >/dev/null 2>&1 || su 2000 -c \"am start -n com.focusflow.app/.MainActivity\" >/dev/null 2>&1 || monkey -p com.focusflow.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"
+        ).joinToString("\n")
+        val launchCmd = buildString {
+            append("cp -f \"$safePath\" /data/local/tmp/focusflow_ota.apk && chmod 644 /data/local/tmp/focusflow_ota.apk; ")
+            append("printf '%s\n' "$scriptBody" > /data/local/tmp/focus_ota_install.sh && chmod 755 /data/local/tmp/focus_ota_install.sh; ")
+            append("(setsid sh /data/local/tmp/focus_ota_install.sh >/dev/null 2>&1 < /dev/null &) || (nohup sh /data/local/tmp/focus_ota_install.sh >/dev/null 2>&1 < /dev/null &)")
         }
-        val (ok, _) = runRootCommand(installScript, timeoutSec = 10L)
+        val (ok, _) = runRootCommand(launchCmd, timeoutSec = 10L)
         ok
     }
 

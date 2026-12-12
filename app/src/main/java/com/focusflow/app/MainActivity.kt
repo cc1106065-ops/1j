@@ -23,6 +23,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -401,11 +402,35 @@ fun FocusFlowApp() {
         }
     }
 
-    // 实时 OTA 更新循环：开启后每 10 秒自动检测新版本，有 Root 时自动静默安装并重启回到专注时钟
+    // 同步多轨白噪音混音层到音频引擎
+    LaunchedEffect(
+        focusSettings.mixLayer1PresetIndex,
+        focusSettings.mixLayer1Volume,
+        focusSettings.mixLayer2PresetIndex,
+        focusSettings.mixLayer2Volume
+    ) {
+        val p1 = FocusSoundPreset.entries.getOrNull(focusSettings.mixLayer1PresetIndex)
+        val p2 = FocusSoundPreset.entries.getOrNull(focusSettings.mixLayer2PresetIndex)
+        FocusSoundEngine.setMixLayers(p1, focusSettings.mixLayer1Volume, p2, focusSettings.mixLayer2Volume)
+    }
+
+    // 跨午夜 00:00 自动切日刷新日程队列与记分板
+    var lastObservedDateKey by remember { mutableStateOf(DeepWorkStore.todayKey()) }
+    LaunchedEffect(syncedNowMs / 60_000L) {
+        val curKey = DeepWorkStore.todayKey()
+        if (curKey != lastObservedDateKey) {
+            lastObservedDateKey = curKey
+            deepWorkRecords = DeepWorkStore.loadAll(context)
+            RootAutomationHelper.forceRefreshGoogleCalendar(context, rootGranted)
+        }
+    }
+
+    // 实时 OTA 更新循环（可调间隔防限流），有 Root 时自动静默安装并重启回到专注时钟
     LaunchedEffect(
         focusSettings.autoCheckUpdateEnabled,
         focusSettings.useChinaMirror,
         focusSettings.rootSilentUpdateEnabled,
+        focusSettings.otaIntervalSeconds,
         rootGranted
     ) {
         if (!focusSettings.autoCheckUpdateEnabled) return@LaunchedEffect
@@ -454,7 +479,7 @@ fun FocusFlowApp() {
                     }
                 }
             }
-            delay(10_000L)
+            delay(focusSettings.otaIntervalSeconds.coerceAtLeast(10) * 1000L)
         }
     }
 
@@ -1722,8 +1747,8 @@ private fun buildDisplayData(
         val mins = (timerState.totalSeconds / 60).coerceAtLeast(1)
         return FocusDisplayData(
             title = timerState.taskTitle,
-            timeRangeLine = "${timerState.timeRange} · ${mins}分钟",
-            countdownText = formatDurationSec(timerState.remainingSeconds),
+            timeRangeLine = if (timerState.isOvertime) "已超额专注 · 随时可结束" else "${timerState.timeRange} · ${mins}分钟",
+            countdownText = if (timerState.isOvertime) "+${formatDurationSec(timerState.overtimeSeconds)}" else formatDurationSec(timerState.remainingSeconds),
             progress = timerState.progress,
             showProgress = true,
             clockHour = clockH,

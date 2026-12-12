@@ -95,7 +95,16 @@ data class FocusSettings(
     // Root 权限自动化（OPPO A3 静默自动更新 + 每分钟强制同步谷歌日历）
     val rootEnabled: Boolean = true,
     val rootSilentUpdateEnabled: Boolean = true,
-    val rootCalendarSyncEveryMin: Boolean = true
+    val rootCalendarSyncEveryMin: Boolean = true,
+    // 多轨白噪音混音（叠音1 & 叠音2，-1 表示关闭）
+    val mixLayer1PresetIndex: Int = -1,
+    val mixLayer1Volume: Float = 0.40f,
+    val mixLayer2PresetIndex: Int = -1,
+    val mixLayer2Volume: Float = 0.30f,
+    // 倒计时结束自动转入超额正计时 (Overtime)
+    val overtimeEnabled: Boolean = true,
+    // OTA 自动检测间隔（秒：10 / 60 / 300 / 900）
+    val otaIntervalSeconds: Int = 60
 )
 
 data class TimerState(
@@ -110,7 +119,9 @@ data class TimerState(
     val isWaitingUpcoming: Boolean = false,
     val secondsUntilUpcoming: Int = 0,
     val queue: List<QueuedTask> = emptyList(),
-    val currentIndex: Int = -1
+    val currentIndex: Int = -1,
+    val isOvertime: Boolean = false,
+    val overtimeSeconds: Int = 0
 ) {
     val progress: Float
         get() = if (totalSeconds > 0 && isRunning) {

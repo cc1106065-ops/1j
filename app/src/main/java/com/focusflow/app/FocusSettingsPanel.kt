@@ -69,7 +69,13 @@ fun loadFocusSettings(context: Context): FocusSettings {
         tickSoundVolume = p.getFloat("set_tick_vol", 0.55f).coerceIn(0.05f, 1.0f),
         rootEnabled = p.getBoolean("set_root_on", true),
         rootSilentUpdateEnabled = p.getBoolean("set_root_silent_upd", true),
-        rootCalendarSyncEveryMin = p.getBoolean("set_root_cal_1m", true)
+        rootCalendarSyncEveryMin = p.getBoolean("set_root_cal_1m", true),
+        mixLayer1PresetIndex = p.getInt("set_mix1_idx", -1),
+        mixLayer1Volume = p.getFloat("set_mix1_vol", 0.40f).coerceIn(0.05f, 1.0f),
+        mixLayer2PresetIndex = p.getInt("set_mix2_idx", -1),
+        mixLayer2Volume = p.getFloat("set_mix2_vol", 0.30f).coerceIn(0.05f, 1.0f),
+        overtimeEnabled = p.getBoolean("set_overtime_on", true),
+        otaIntervalSeconds = p.getInt("set_ota_interval", 60).coerceAtLeast(10)
     )
 }
 
@@ -105,6 +111,12 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putBoolean("set_root_on", s.rootEnabled)
         .putBoolean("set_root_silent_upd", s.rootSilentUpdateEnabled)
         .putBoolean("set_root_cal_1m", s.rootCalendarSyncEveryMin)
+        .putInt("set_mix1_idx", s.mixLayer1PresetIndex)
+        .putFloat("set_mix1_vol", s.mixLayer1Volume)
+        .putInt("set_mix2_idx", s.mixLayer2PresetIndex)
+        .putFloat("set_mix2_vol", s.mixLayer2Volume)
+        .putBoolean("set_overtime_on", s.overtimeEnabled)
+        .putInt("set_ota_interval", s.otaIntervalSeconds)
         .apply()
 }
 
@@ -235,6 +247,73 @@ private fun SoundSettingsSection(
     onSelectSoundAndPlay: (Int) -> Unit
 ) {
     val currentPreset = FocusSoundPreset.entries[settings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
+
+    // 多轨白噪音混音（叠音 1 & 叠音 2，独立音量调节）
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(PanelCard)
+            .border(1.dp, Color(0xFFE8E8EE), RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("多轨白噪音混音（可同时叠加 2 层声音）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+        val mixOptions = listOf(
+            -1 to "关闭",
+            FocusSoundPreset.RAIN_DARK.ordinal to "细雨",
+            FocusSoundPreset.BROWN_NOISE.ordinal to "棕噪音",
+            FocusSoundPreset.DEEP_OCEAN.ordinal to "深海",
+            FocusSoundPreset.PINK_NOISE.ordinal to "粉噪音",
+            FocusSoundPreset.ALPHA_10HZ.ordinal to "α波10Hz",
+            FocusSoundPreset.GAMMA_40HZ.ordinal to "γ波40Hz"
+        )
+        Text("叠音层 1（音量 ${(settings.mixLayer1Volume * 100).roundToInt()}%）", fontSize = 11.sp, color = PanelSub)
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            mixOptions.forEach { (idx, name) ->
+                val sel = settings.mixLayer1PresetIndex == idx
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (sel) PanelAccent else Color(0xFFEAEAF2))
+                        .clickable { onChange(settings.copy(mixLayer1PresetIndex = idx)) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(name, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (sel) Color.White else PanelInk)
+                }
+            }
+        }
+        if (settings.mixLayer1PresetIndex >= 0) {
+            Slider(
+                value = settings.mixLayer1Volume,
+                onValueChange = { onChange(settings.copy(mixLayer1Volume = it)) },
+                valueRange = 0.05f..1.0f
+            )
+        }
+
+        Text("叠音层 2（音量 ${(settings.mixLayer2Volume * 100).roundToInt()}%）", fontSize = 11.sp, color = PanelSub)
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            mixOptions.forEach { (idx, name) ->
+                val sel = settings.mixLayer2PresetIndex == idx
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (sel) PanelInk else Color(0xFFEAEAF2))
+                        .clickable { onChange(settings.copy(mixLayer2PresetIndex = idx)) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(name, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (sel) Color.White else PanelInk)
+                }
+            }
+        }
+        if (settings.mixLayer2PresetIndex >= 0) {
+            Slider(
+                value = settings.mixLayer2Volume,
+                onValueChange = { onChange(settings.copy(mixLayer2Volume = it)) },
+                valueRange = 0.05f..1.0f
+            )
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -621,7 +700,7 @@ private fun MotionAndVoiceSection(
             }
             if (selected) {
                 Text(
-                    text = if (editingDir == PokeDirection.UP) "↑ 已选" else "↓ 已选",
+                    text = when (editingDir) { PokeDirection.UP -> "↑ 已选"; PokeDirection.CENTER -> "● 已选"; PokeDirection.DOWN -> "↓ 已选" },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = PanelAccent
@@ -790,6 +869,43 @@ private fun SystemUpdateSection(
             Switch(
                 checked = settings.autoCheckUpdateEnabled,
                 onCheckedChange = { onChange(settings.copy(autoCheckUpdateEnabled = it)) }
+            )
+        }
+
+        // OTA 检测频率选择（防限流）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(10 to "10秒", 60 to "1分钟(推荐)", 300 to "5分钟", 900 to "15分钟").forEach { (sec, lbl) ->
+                val sel = settings.otaIntervalSeconds == sec
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (sel) PanelAccent else Color(0xFFEAEAF2))
+                        .clickable { onChange(settings.copy(otaIntervalSeconds = sec)) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else PanelInk)
+                }
+            }
+        }
+
+        // 倒计时结束自动转入超额正计时开关
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("倒计时结束自动转入「超额正计时」", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("到点仍处于心流状态时自动显示 +05:20 继续计时", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.overtimeEnabled,
+                onCheckedChange = { onChange(settings.copy(overtimeEnabled = it)) }
             )
         }
 

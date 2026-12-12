@@ -46,6 +46,28 @@ object DeepWorkStore {
 
     fun todayKey(): String = keyFmt.format(Date())
 
+    fun totalAllTimeHours(records: Map<String, DeepWorkDayRecord>): Int =
+        records.values.sumOf { it.score }
+
+    fun currentStreakDays(records: Map<String, DeepWorkDayRecord>): Int {
+        val cal = Calendar.getInstance()
+        var streak = 0
+        val todayScore = records[dateKeyFor(cal)]?.score ?: 0
+        if (todayScore <= 0) {
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        while (true) {
+            val score = records[dateKeyFor(cal)]?.score ?: 0
+            if (score > 0) {
+                streak++
+                cal.add(Calendar.DAY_OF_YEAR, -1)
+            } else {
+                break
+            }
+        }
+        return streak
+    }
+
     fun dateKeyFor(cal: Calendar): String = keyFmt.format(cal.time)
 
     fun loadWeekGoal(context: Context): Int {
@@ -225,8 +247,10 @@ fun DeepWorkScoreboardScreen(
         }
     }
 
-    val todayKey = remember { DeepWorkStore.todayKey() }
+    val todayKey = remember(records) { DeepWorkStore.todayKey() }
     val weekTotalScore = weekDays.sumOf { (key, _) -> records[key]?.score ?: 0 }
+    val allTimeHours = remember(records) { DeepWorkStore.totalAllTimeHours(records) }
+    val streakDays = remember(records) { DeepWorkStore.currentStreakDays(records) }
 
     Column(
         modifier = Modifier
@@ -244,7 +268,7 @@ fun DeepWorkScoreboardScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("深度工作周记分板", fontSize = 22.sp, fontWeight = FontWeight.Black, color = BoardInk)
-                Text("《深度工作》准则三：保持醒目，以终为始 · 勾选日程自动涂黑", fontSize = 11.sp, color = BoardSub)
+                Text("累计专注 ${allTimeHours} 小时 · 连续打卡 ${streakDays} 天 · 勾选日程自动涂黑", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BoardSub)
             }
 
             Row(

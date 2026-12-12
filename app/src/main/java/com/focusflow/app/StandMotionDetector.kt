@@ -225,7 +225,21 @@ class StandMotionDetector(
         val accelMag = sqrt(lx * lx + ly * ly + lz * lz)
 
         val gNorm = sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(1f)
-        val aUp = (lx * gx + ly * gy + lz * gz) / gNorm
+        val ux = gx / gNorm
+        val uy = gy / gNorm
+        val uz = gz / gNorm
+        val aUp = lx * ux + ly * uy + lz * uz
+
+        // 计算与重力向量严格正交的屏幕法向（前后戳方向），彻底消除斜放支架时的重力串扰
+        val nxRaw = -uz * ux
+        val nyRaw = -uz * uy
+        val nzRaw = 1f - uz * uz
+        val nNorm = sqrt(nxRaw * nxRaw + nyRaw * nyRaw + nzRaw * nzRaw)
+        val aFront = if (nNorm > 0.15f) {
+            (lx * nxRaw + ly * nyRaw + lz * nzRaw) / nNorm
+        } else {
+            lz
+        }
 
         // 始终更新重力基线（非 ARMED 状态或触屏时更快收敛到新支架角度，彻底防止卡死黄灯！）
         val alpha = when {
@@ -261,7 +275,7 @@ class StandMotionDetector(
         }
 
         // 静止判定（基于平滑 EMA 能量，抗单帧毛刺且兼容老旧传感器）
-        val isQuiet = accelMotionEma < 0.36f && gyroMotionEma < 0.20f
+        val isQuiet = accelMotionEma < 0.32f && gyroMotionEma < 0.15f
 
         val verticalTrigger = when (sensitivity) {
             2 -> 0.62f // 高灵敏（轻点）
@@ -289,14 +303,22 @@ class StandMotionDetector(
                 }
             }
             StandMotionState.ARMED -> {
-                val frontTrigger = verticalTrigger * 1.2f
-                if (abs(lz) >= frontTrigger && abs(lz) > abs(aUp) * 1.15f) {
+                // 结合陀螺仪角速度突变做双重确认，大幅提升老机型精准度、过滤桌面微振
+                val gyroConfirmed = !hasGyroBase || gyroDeltaMag > 0.08f
+                val frontTrigger = verticalTrigger * 1.15f
+                val isFrontPoke = abs(aFront) >= frontTrigger &&
+                    abs(aFront) > abs(aUp) * 1.25f &&
+                    (gyroConfirmed || abs(aFront) >= frontTrigger * 1.25f)
+                val isVerticalPoke = abs(aUp) >= verticalTrigger &&
+                    abs(aUp) >= abs(aFront) * 0.90f &&
+                    (gyroConfirmed || abs(aUp) >= verticalTrigger * 1.25f)
+                if (isFrontPoke) {
                     cooldownUntilMs = now + COOLDOWN_MS
                     stillSinceMs = 0L
                     accelMotionEma = 1.5f
                     setState(StandMotionState.COOLDOWN)
                     onTriggered(PokeDirection.CENTER)
-                } else if (abs(aUp) >= verticalTrigger) {
+                } else if (isVerticalPoke) {
                     val dir = if (aUp > 0f) PokeDirection.UP else PokeDirection.DOWN
                     cooldownUntilMs = now + COOLDOWN_MS
                     stillSinceMs = 0L

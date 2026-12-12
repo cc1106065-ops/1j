@@ -61,8 +61,25 @@ object FocusSoundEngine {
 
     private var workerThread: Thread? = null
 
+    @Volatile private var mix1Preset: FocusSoundPreset? = null
+    @Volatile private var mix1Volume: Float = 0.40f
+    @Volatile private var mix2Preset: FocusSoundPreset? = null
+    @Volatile private var mix2Volume: Float = 0.30f
+
     fun setVolume(v: Float) {
         volume = v.coerceIn(0.05f, 1.0f)
+    }
+
+    fun setMixLayers(
+        p1: FocusSoundPreset?,
+        v1: Float,
+        p2: FocusSoundPreset?,
+        v2: Float
+    ) {
+        mix1Preset = p1
+        mix1Volume = v1.coerceIn(0.05f, 1.0f)
+        mix2Preset = p2
+        mix2Volume = v2.coerceIn(0.05f, 1.0f)
     }
 
     fun selectPreset(preset: FocusSoundPreset, autoPlay: Boolean = false) {
@@ -307,9 +324,49 @@ object FocusSoundEngine {
                         }
                     }
 
-                    val sL = (left * vol * Short.MAX_VALUE).toInt()
+                    var outL = left * vol
+                    var outR = right * vol
+
+                    val m1 = mix1Preset
+                    if (m1 != null && m1 != preset) {
+                        val m1v = mix1Volume.toDouble() * 0.85
+                        val m1s = when (m1) {
+                            FocusSoundPreset.WHITE_NOISE -> white * 0.22
+                            FocusSoundPreset.PINK_NOISE -> pink * 0.65
+                            FocusSoundPreset.BROWN_NOISE -> brownOut * 0.72
+                            FocusSoundPreset.RAIN_DARK -> (rainLp * 0.95 + brownOut * 0.25) * 0.65
+                            FocusSoundPreset.GREEN_NOISE -> (greenLp - greenHp) * 1.15
+                            FocusSoundPreset.BLUE_NOISE -> (diff1 * 0.14).coerceIn(-1.0, 1.0)
+                            FocusSoundPreset.VIOLET_NOISE -> (diff2 * 0.09).coerceIn(-1.0, 1.0)
+                            FocusSoundPreset.DEEP_OCEAN -> oceanLp * 1.35
+                            else -> (brownOut * 0.28 + pink * 0.22 + sin(phaseL) * 0.20)
+                        }
+                        outL += m1s * m1v
+                        outR += m1s * m1v
+                    }
+
+                    val m2 = mix2Preset
+                    if (m2 != null && m2 != preset && m2 != m1) {
+                        val m2v = mix2Volume.toDouble() * 0.85
+                        val m2s = when (m2) {
+                            FocusSoundPreset.WHITE_NOISE -> white * 0.22
+                            FocusSoundPreset.PINK_NOISE -> pink * 0.65
+                            FocusSoundPreset.BROWN_NOISE -> brownOut * 0.72
+                            FocusSoundPreset.RAIN_DARK -> (rainLp * 0.95 + brownOut * 0.25) * 0.65
+                            FocusSoundPreset.GREEN_NOISE -> (greenLp - greenHp) * 1.15
+                            FocusSoundPreset.BLUE_NOISE -> (diff1 * 0.14).coerceIn(-1.0, 1.0)
+                            FocusSoundPreset.VIOLET_NOISE -> (diff2 * 0.09).coerceIn(-1.0, 1.0)
+                            FocusSoundPreset.DEEP_OCEAN -> oceanLp * 1.35
+                            else -> (brownOut * 0.25 + pink * 0.20 + sin(phaseR) * 0.18)
+                        }
+                        outL += m2s * m2v
+                        outR += m2s * m2v
+                    }
+
+                    // 软限幅防止多轨叠加削波失真
+                    val sL = (outL.coerceIn(-0.98, 0.98) * Short.MAX_VALUE).toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                    val sR = (right * vol * Short.MAX_VALUE).toInt()
+                    val sR = (outR.coerceIn(-0.98, 0.98) * Short.MAX_VALUE).toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                     pcm[i * 2] = sL
                     pcm[i * 2 + 1] = sR

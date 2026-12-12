@@ -287,10 +287,38 @@ class FocusTimerService : Service() {
                 val leftMs = manualEndElapsed - SystemClock.elapsedRealtime()
                 manualRemainSec = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(0)
             }
-            if (manualRemainSec <= 0) {
-                // 手动任务结束：不震动，无缝切回实时日历托管
+            val overtimeEnabled = getSharedPreferences("focus_flow_prefs", MODE_PRIVATE)
+                .getBoolean("set_overtime_on", true)
+            if (manualRemainSec <= 0 && !overtimeEnabled) {
                 manualMode = false
                 manualPaused = false
+            } else if (manualRemainSec <= 0 && overtimeEnabled) {
+                val overSec = if (!manualPaused) {
+                    ((SystemClock.elapsedRealtime() - manualEndElapsed) / 1000L).toInt().coerceAtLeast(1)
+                } else {
+                    1
+                }
+                val matchedIdx = cachedQueue.indexOfFirst { it.id == manualId }
+                TimerRepository.updateState(
+                    TimerState(
+                        isManualMode = true,
+                        isAutoPilotOn = true,
+                        taskId = manualId,
+                        taskTitle = manualTitle,
+                        timeRange = manualRange,
+                        totalSeconds = manualTotalSec,
+                        remainingSeconds = 0,
+                        isRunning = !manualPaused,
+                        isWaitingUpcoming = false,
+                        secondsUntilUpcoming = 0,
+                        queue = cachedQueue,
+                        currentIndex = matchedIdx,
+                        isOvertime = true,
+                        overtimeSeconds = overSec
+                    )
+                )
+                updateNotificationIfChanged(manualTitle, "已超额专注 +${formatSec(overSec)}")
+                return if (!manualPaused) manualId else ""
             } else {
                 val matchedIdx = cachedQueue.indexOfFirst { it.id == manualId }
                 TimerRepository.updateState(
