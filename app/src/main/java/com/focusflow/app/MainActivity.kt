@@ -1261,6 +1261,7 @@ fun FocusFlowApp() {
                     FocusTimerService.skipPomodoroBreak(context)
                 },
                 showIdleMicroScreen = showIdleMicroScreen,
+                idleMicroStyleIndex = focusSettings.idleMicroStyleIndex,
                 isIdleClockMode = isIdleClockMode,
                 idleMicroCounts = idleMicroCounts,
                 onIdleMicroCheckIn = { item ->
@@ -1867,6 +1868,7 @@ fun FocusScreen(
     onResumeManual: () -> Unit = {},
     onSkipPomodoroBreak: () -> Unit = {},
     showIdleMicroScreen: Boolean = false,
+    idleMicroStyleIndex: Int = 0,
     isIdleClockMode: Boolean = false,
     idleMicroCounts: Map<String, Int> = emptyMap(),
     onIdleMicroCheckIn: (IdleMicroActionItem) -> Unit = {},
@@ -2017,6 +2019,7 @@ fun FocusScreen(
             )
         } else if (showIdleMicroScreen) {
             IdleMicroActionScreen(
+                styleIndex = idleMicroStyleIndex,
                 clockH = clockH,
                 clockM = clockM,
                 clockS = clockS,

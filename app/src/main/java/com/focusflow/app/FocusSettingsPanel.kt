@@ -65,6 +65,7 @@ fun loadFocusSettings(context: Context): FocusSettings {
         lightSensorNightEnabled = p.getBoolean("set_light_sensor_night", true),
         lightSensorEndHour = p.getInt("set_light_sensor_end_h", 23).coerceIn(0, 23),
         darkAutoSleepWaveEnabled = p.getBoolean("set_dark_auto_sleep_wave", true),
+        idleMicroStyleIndex = p.getInt("set_idle_micro_style", 0).coerceIn(0, IdleMicroThemes.lastIndex),
         voiceEnabled = p.getBoolean("set_voice_on", false),
         useChinaMirror = p.getBoolean("set_china_mirror", true),
         autoCheckUpdateEnabled = p.getBoolean("set_auto_upd", true),
@@ -120,6 +121,7 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putBoolean("set_light_sensor_night", s.lightSensorNightEnabled)
         .putInt("set_light_sensor_end_h", s.lightSensorEndHour)
         .putBoolean("set_dark_auto_sleep_wave", s.darkAutoSleepWaveEnabled)
+        .putInt("set_idle_micro_style", s.idleMicroStyleIndex)
         .putBoolean("set_voice_on", s.voiceEnabled)
         .putBoolean("set_china_mirror", s.useChinaMirror)
         .putBoolean("set_auto_upd", s.autoCheckUpdateEnabled)
@@ -1007,6 +1009,55 @@ private fun SystemUpdateSection(
         val stateWord = if (ambientLightState.isRoomDark) "判定：已关灯" else "判定：开灯中"
         val basePart = if (ambientLightState.litBaselineLux >= 22f) " · 开灯基线 ${ambientLightState.litBaselineLux.toInt()} lux" else ""
         "光线传感器：当前 ${ambientLightState.currentLux.toInt()} lux（$stateWord$basePart）"
+    }
+
+    // 空档喝水/微行动界面：10 套精致皮肤选择器（6款白底 + 4款深色）
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("空档喝水/微行动界面（10 种风格可选）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+        Text("前 6 款为精致白底/浅色系，后 4 款为护眼深色系，点一下立即生效", fontSize = 11.sp, color = PanelSub)
+        IdleMicroThemes.chunked(2).forEachIndexed { rowIdx, pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                pair.forEachIndexed { colIdx, theme ->
+                    val idx = rowIdx * 2 + colIdx
+                    val sel = settings.idleMicroStyleIndex == idx
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) PanelAccent else Color(0xFFEAEAF2))
+                            .clickable { onChange(settings.copy(idleMicroStyleIndex = idx)) }
+                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clip(CircleShape)
+                                .background(theme.bgBrushColors.first())
+                                .border(1.dp, if (theme.isLight) Color(0xFFCBD5E1) else Color(0xFF475569), CircleShape)
+                        )
+                        Text(
+                            text = theme.name,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (sel) Color.White else PanelInk,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // 自定义时段定时自动亮度 + 夜间光线传感器监测卡片
