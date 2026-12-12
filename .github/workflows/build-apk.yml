@@ -26,7 +26,15 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
+      - name: Download Built-in Offline Chinese Voice Model (Vosk)
+        run: |
+          mkdir -p app/src/main/assets/model-cn
+          curl -L --retry 3 -o /tmp/vosk-cn.zip https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip
+          unzip -q /tmp/vosk-cn.zip -d /tmp/vosk-cn
+          cp -r /tmp/vosk-cn/vosk-model-small-cn-0.22/* app/src/main/assets/model-cn/
+          ls -la app/src/main/assets/model-cn/
+
+      - name: Build Debug APK (Fixed Signature)
         run: gradle assembleDebug --stacktrace
 
       - name: Prepare Release Assets & version.json
@@ -55,7 +63,7 @@ jobs:
         with:
           tag_name: latest
           name: FocusFlow Latest
-          body: "自动构建最新版本，支持 APP 内一键在线更新。"
+          body: "自动构建最新版本（固定签名，支持 APP 内一键在线覆盖更新 + 内置离线中文语音引擎）。"
           make_latest: true
           files: |
             FocusFlow.apk

@@ -186,26 +186,32 @@ private fun saveElementCfg(
     editor.putInt("${prefix}_c", el.colorIndex)
 }
 
-private fun loadCustomConfig(context: Context): FocusCustomConfig {
+private fun loadStyleConfig(context: Context, styleIdx: Int): FocusCustomConfig {
     val p = context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
+    val k = "st${styleIdx}"
     return FocusCustomConfig(
-        bgColorIndex = p.getInt("cfg_bg_v2", 0).coerceIn(0, CustomBgPalette.size),
-        clock = loadElementCfg(p, "el_clock"),
-        countdown = loadElementCfg(p, "el_cd"),
-        progressBar = loadElementCfg(p, "el_bar"),
-        timeRange = loadElementCfg(p, "el_range"),
-        title = loadElementCfg(p, "el_title")
+        bgColorIndex = p.getInt("${k}_bg", 0).coerceIn(0, CustomBgPalette.size),
+        clock = loadElementCfg(p, "${k}_clock"),
+        countdown = loadElementCfg(p, "${k}_cd"),
+        progressBar = loadElementCfg(p, "${k}_bar"),
+        timeRange = loadElementCfg(p, "${k}_range"),
+        title = loadElementCfg(p, "${k}_title")
     )
 }
 
-private fun saveCustomConfig(context: Context, cfg: FocusCustomConfig) {
+private fun loadAllStyleConfigs(context: Context): List<FocusCustomConfig> {
+    return List(FocusStyleList.size) { idx -> loadStyleConfig(context, idx) }
+}
+
+private fun saveStyleConfig(context: Context, styleIdx: Int, cfg: FocusCustomConfig) {
     val editor = context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE).edit()
-    editor.putInt("cfg_bg_v2", cfg.bgColorIndex)
-    saveElementCfg(editor, "el_clock", cfg.clock)
-    saveElementCfg(editor, "el_cd", cfg.countdown)
-    saveElementCfg(editor, "el_bar", cfg.progressBar)
-    saveElementCfg(editor, "el_range", cfg.timeRange)
-    saveElementCfg(editor, "el_title", cfg.title)
+    val k = "st${styleIdx}"
+    editor.putInt("${k}_bg", cfg.bgColorIndex)
+    saveElementCfg(editor, "${k}_clock", cfg.clock)
+    saveElementCfg(editor, "${k}_cd", cfg.countdown)
+    saveElementCfg(editor, "${k}_bar", cfg.progressBar)
+    saveElementCfg(editor, "${k}_range", cfg.timeRange)
+    saveElementCfg(editor, "${k}_title", cfg.title)
     editor.apply()
 }
 
@@ -244,7 +250,14 @@ fun FocusFlowApp() {
     var dockVisible by remember { mutableStateOf(true) }
     var showEditPanel by remember { mutableStateOf(false) }
     var showSettingsPanel by remember { mutableStateOf(false) }
-    var customConfig by remember { mutableStateOf(loadCustomConfig(context)) }
+    val savedStyleInit = remember {
+        context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
+            .getInt("ui_style_index", 0)
+            .coerceIn(0, FocusStyleList.lastIndex)
+    }
+    var currentStyleIndex by remember { mutableIntStateOf(savedStyleInit) }
+    var styleConfigs by remember { mutableStateOf(loadAllStyleConfigs(context)) }
+    val customConfig = styleConfigs.getOrElse(currentStyleIndex) { FocusCustomConfig() }
     var focusSettings by remember { mutableStateOf(loadFocusSettings(context)) }
     var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
@@ -297,8 +310,9 @@ fun FocusFlowApp() {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val updateConfig: (FocusCustomConfig) -> Unit = { next ->
-        customConfig = next
-        saveCustomConfig(context, next)
+        val idx = currentStyleIndex.coerceIn(0, FocusStyleList.lastIndex)
+        styleConfigs = styleConfigs.toMutableList().also { it[idx] = next }
+        saveStyleConfig(context, idx, next)
     }
 
     val updateSettings: (FocusSettings) -> Unit = { next ->
@@ -644,7 +658,9 @@ fun FocusFlowApp() {
             )
             else -> FocusScreen(
                 timerState = timerState,
-                customConfig = customConfig,
+                styleConfigs = styleConfigs,
+                initialStyleIndex = currentStyleIndex,
+                onStyleChanged = { currentStyleIndex = it },
                 isLandscape = isLandscape,
                 dockVisible = dockVisible && !showEditPanel && !showSettingsPanel,
                 styleNextTrigger = styleNextTrigger,
@@ -673,6 +689,7 @@ fun FocusFlowApp() {
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             FocusEditPanel(
+                styleIndex = currentStyleIndex,
                 config = customConfig,
                 isLandscape = isLandscape,
                 onChange = updateConfig,
@@ -848,6 +865,7 @@ private enum class EditTarget(val label: String) {
 
 @Composable
 private fun FocusEditPanel(
+    styleIndex: Int,
     config: FocusCustomConfig,
     isLandscape: Boolean,
     onChange: (FocusCustomConfig) -> Unit,
@@ -896,7 +914,7 @@ private fun FocusEditPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("自定义编辑", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = InkBlack)
+            Text("编辑 · 规格 ${styleIndex + 1}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = InkBlack)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
@@ -1111,7 +1129,9 @@ private fun ColorSwatchRow(
 @Composable
 fun FocusScreen(
     timerState: TimerState,
-    customConfig: FocusCustomConfig,
+    styleConfigs: List<FocusCustomConfig>,
+    initialStyleIndex: Int,
+    onStyleChanged: (Int) -> Unit,
     isLandscape: Boolean,
     dockVisible: Boolean,
     styleNextTrigger: Int = 0,
@@ -1120,7 +1140,7 @@ fun FocusScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE) }
-    val savedStyle = remember { prefs.getInt("ui_style_index", 0).coerceIn(0, FocusStyleList.lastIndex) }
+    val savedStyle = initialStyleIndex.coerceIn(0, FocusStyleList.lastIndex)
 
     val (clockH, clockM, clockS) = rememberClockParts()
     val bottomPadding = if (dockVisible) (if (isLandscape) 64.dp else 82.dp) else 0.dp
@@ -1132,6 +1152,7 @@ fun FocusScreen(
     )
     var showStyleBadge by remember { mutableStateOf(true) }
     LaunchedEffect(stylePagerState.currentPage) {
+        onStyleChanged(stylePagerState.currentPage)
         prefs.edit().putInt("ui_style_index", stylePagerState.currentPage).apply()
         showStyleBadge = true
         delay(2000L)
@@ -1165,7 +1186,8 @@ fun FocusScreen(
     }
 
     val currentStyleMeta = FocusStyleList[stylePagerState.currentPage]
-    val containerBg = resolveCustomBg(customConfig) ?: currentStyleMeta.bgColor
+    val activeCfg = styleConfigs.getOrElse(stylePagerState.currentPage) { FocusCustomConfig() }
+    val containerBg = resolveCustomBg(activeCfg) ?: currentStyleMeta.bgColor
 
     Box(
         modifier = Modifier
@@ -1191,10 +1213,11 @@ fun FocusScreen(
                     dockVisible = dockVisible
                 )
                 Box(modifier = Modifier.fillMaxSize()) {
+                    val pageCfg = styleConfigs.getOrElse(styleIdx) { FocusCustomConfig() }
                     FocusStyleContent(
                         styleIndex = styleIdx,
                         data = data,
-                        config = customConfig,
+                        config = pageCfg,
                         bottomPadding = bottomPadding
                     )
 

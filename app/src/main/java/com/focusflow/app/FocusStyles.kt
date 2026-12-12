@@ -112,9 +112,12 @@ val FocusStyleList = listOf(
     StyleMeta("规格 2 · 白底巨字", Color(0xFFFFFFFF), Color(0x180E0E10), Color(0xFF0E0E10)),
     StyleMeta("规格 3 · 拿铁巨字", Color(0xFFEDE0D0), Color(0x2223150C), Color(0xFF23150C)),
     StyleMeta("规格 4 · 博朗极简", Color(0xFFF7F7F4), Color(0x18141414), Color(0xFF141414)),
-    StyleMeta("规格 5 · 白底翻页", Color(0xFFF3EFE8), Color(0x18141414), Color(0xFF141414)),
+    StyleMeta("规格 5 · 纯白无痕卡", Color(0xFFF3EFE8), Color(0x18141414), Color(0xFF141414)),
     StyleMeta("规格 6 · 实体红盘", Color(0xFFFFFFFF), Color(0x18141414), Color(0xFF141414)),
-    StyleMeta("规格 7 · 咖啡双卡", Color(0xFFE7D7C3), Color(0x2224160D), Color(0xFF24160D))
+    StyleMeta("规格 7 · 咖啡双卡", Color(0xFFE7D7C3), Color(0x2224160D), Color(0xFF24160D)),
+    StyleMeta("规格 8 · 暖咖无痕卡", Color(0xFFEFE4D6), Color(0x2224160D), Color(0xFF24160D)),
+    StyleMeta("规格 9 · 巨幅无痕双卡", Color(0xFFFAF8F4), Color(0x18141414), Color(0xFF141414)),
+    StyleMeta("规格 10 · 四宫格无痕卡", Color(0xFFF2F1EE), Color(0x18141414), Color(0xFF141414))
 )
 
 data class FocusDisplayData(
@@ -156,7 +159,10 @@ fun FocusStyleContent(
             3 -> Style4BraunMinimal(data, animatedProgress, bottomPadding, config, darkBg)
             4 -> Style5WhiteFlipClock(data, animatedProgress, bottomPadding, config, darkBg)
             5 -> Style6TimeTimerPie(data, animatedProgress, bottomPadding, config, darkBg)
-            else -> Style7CoffeeDualCards(data, animatedProgress, bottomPadding, config, darkBg)
+            6 -> Style7CoffeeDualCards(data, animatedProgress, bottomPadding, config, darkBg)
+            7 -> Style8WarmCardSplit(data, animatedProgress, bottomPadding, config, darkBg)
+            8 -> Style9GiantDualCards(data, animatedProgress, bottomPadding, config, darkBg)
+            else -> Style10QuadCleanCards(data, animatedProgress, bottomPadding, config, darkBg)
         }
     }
 }
@@ -779,15 +785,14 @@ private fun LightFlipCard(
     darkBg: Boolean
 ) {
     val cardBg = if (darkBg) Color(0xFF1A1A1E) else Color.White
-    val borderCol = if (darkBg) Color(0xFF2E2E34) else Color(0xFFDED8CE)
-    val seamCol = if (darkBg) Color(0xFF0A0A0C) else Color(0xFFE8E2D9)
+    val borderCol = if (darkBg) Color(0xFF2E2E34) else Color(0xFFE4DED4)
     Box(
         modifier = Modifier
             .width(widthDp)
             .height(heightDp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(cardBg)
-            .border(1.5.dp, borderCol, RoundedCornerShape(22.dp)),
+            .border(1.5.dp, borderCol, RoundedCornerShape(24.dp)),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -796,12 +801,6 @@ private fun LightFlipCard(
             fontWeight = FontWeight.Black,
             color = textColor,
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.5.dp)
-                .background(seamCol)
         )
     }
 }
@@ -1268,6 +1267,461 @@ private fun Style7CoffeeDualCards(
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = rangeColor,
+                    modifier = Modifier.elementTransform(config.timeRange),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+            }
+        }
+    }
+}
+
+// ==================== 规格 8：暖咖无痕卡片（左右双区无横线） ====================
+@Composable
+private fun Style8WarmCardSplit(
+    data: FocusDisplayData,
+    animatedProgress: Float,
+    bottomPadding: Dp,
+    config: FocusCustomConfig,
+    darkBg: Boolean
+) {
+    val cardBg = if (darkBg) Color(0xFF181614) else Color(0xFFFFFDF9)
+    val cardBorder = if (darkBg) Color(0xFF2E2924) else Color(0xFFE5D7C6)
+    val defaultInk = if (darkBg) Color(0xFFF3E6D6) else Color(0xFF24160D)
+    val defaultSub = if (darkBg) Color(0xFFB5A492) else Color(0xFF6B4F38)
+    val defaultAccent = if (darkBg) Color(0xFFD9985F) else Color(0xFF8C4A22)
+
+    val clockColor = resolveElementColor(config.clock) ?: defaultInk
+    val titleColor = resolveElementColor(config.title) ?: defaultInk
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultAccent
+    val barColor = resolveElementColor(config.progressBar) ?: defaultAccent
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultSub
+
+    if (data.isLandscape) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 18.dp)
+                .padding(bottom = bottomPadding),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 左侧：时/分/秒三张无痕小卡片
+            Column(
+                modifier = Modifier
+                    .weight(0.95f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(cardBg)
+                    .border(1.5.dp, cardBorder, RoundedCornerShape(28.dp))
+                    .padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(
+                    modifier = Modifier.elementTransform(config.clock),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LightFlipCard(data.clockHour, 94.dp, 126.dp, 58.sp, clockColor, darkBg)
+                    LightFlipCard(data.clockMinute, 94.dp, 126.dp, 58.sp, clockColor, darkBg)
+                    LightFlipCard(data.clockSecond, 94.dp, 126.dp, 58.sp, clockColor, darkBg)
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = data.timeRangeLine,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = rangeColor,
+                    modifier = Modifier.elementTransform(config.timeRange),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+            }
+
+            // 右侧：任务名 + 大倒计时 + 进度条
+            Column(
+                modifier = Modifier
+                    .weight(1.05f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(cardBg)
+                    .border(1.5.dp, cardBorder, RoundedCornerShape(28.dp))
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = data.title,
+                    fontSize = 46.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.elementTransform(config.title)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = data.countdownText,
+                    fontSize = 96.sp,
+                    fontWeight = FontWeight.Black,
+                    color = countdownColor,
+                    lineHeight = 96.sp,
+                    modifier = Modifier.elementTransform(config.countdown),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.9f)
+                        .height(14.dp)
+                        .elementTransform(config.progressBar)
+                        .clip(RoundedCornerShape(50))
+                        .background(barColor.copy(alpha = 0.20f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(if (data.showProgress) animatedProgress.coerceIn(0f, 1f) else 0f)
+                            .clip(RoundedCornerShape(50))
+                            .background(barColor)
+                    )
+                }
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 20.dp)
+                .padding(bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.elementTransform(config.clock),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LightFlipCard(data.clockHour, 102.dp, 118.dp, 56.sp, clockColor, darkBg)
+                LightFlipCard(data.clockMinute, 102.dp, 118.dp, 56.sp, clockColor, darkBg)
+                LightFlipCard(data.clockSecond, 102.dp, 118.dp, 56.sp, clockColor, darkBg)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(cardBg)
+                    .border(1.5.dp, cardBorder, RoundedCornerShape(28.dp))
+                    .padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = data.title,
+                    fontSize = 42.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    modifier = Modifier.elementTransform(config.title)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = data.countdownText,
+                    fontSize = 90.sp,
+                    fontWeight = FontWeight.Black,
+                    color = countdownColor,
+                    modifier = Modifier.elementTransform(config.countdown),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .height(14.dp)
+                        .elementTransform(config.progressBar)
+                        .clip(RoundedCornerShape(50))
+                        .background(barColor.copy(alpha = 0.20f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(if (data.showProgress) animatedProgress.coerceIn(0f, 1f) else 0f)
+                            .clip(RoundedCornerShape(50))
+                            .background(barColor)
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = data.timeRangeLine,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = rangeColor,
+                    modifier = Modifier.elementTransform(config.timeRange),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+            }
+        }
+    }
+}
+
+// ==================== 规格 9：巨幅无痕双卡时钟 ====================
+@Composable
+private fun Style9GiantDualCards(
+    data: FocusDisplayData,
+    animatedProgress: Float,
+    bottomPadding: Dp,
+    config: FocusCustomConfig,
+    darkBg: Boolean
+) {
+    val defaultInk = if (darkBg) Color(0xFFF2F2F5) else Color(0xFF141416)
+    val defaultSub = if (darkBg) Color(0xFFA8A8B2) else Color(0xFF52525C)
+    val defaultAccent = if (darkBg) Color(0xFF9B8AFB) else Color(0xFF141416)
+
+    val clockColor = resolveElementColor(config.clock) ?: defaultInk
+    val barColor = resolveElementColor(config.progressBar) ?: defaultAccent
+    val titleColor = resolveElementColor(config.title) ?: defaultInk
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultAccent
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultSub
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 28.dp)
+            .padding(bottom = bottomPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(
+            modifier = Modifier.elementTransform(config.clock),
+            horizontalArrangement = Arrangement.spacedBy(if (data.isLandscape) 18.dp else 12.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            val w = if (data.isLandscape) 196.dp else 142.dp
+            val h = if (data.isLandscape) 174.dp else 150.dp
+            val fs = if (data.isLandscape) 108.sp else 82.sp
+            LightFlipCard(data.clockHour, w, h, fs, clockColor, darkBg)
+            LightFlipCard(data.clockMinute, w, h, fs, clockColor, darkBg)
+            LightFlipCard(
+                data.clockSecond,
+                if (data.isLandscape) 86.dp else 64.dp,
+                if (data.isLandscape) 86.dp else 68.dp,
+                if (data.isLandscape) 42.sp else 32.sp,
+                clockColor.copy(alpha = 0.78f),
+                darkBg
+            )
+        }
+
+        Spacer(modifier = Modifier.height(if (data.isLandscape) 18.dp else 26.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(if (data.isLandscape) 0.78f else 0.94f)
+                .height(14.dp)
+                .elementTransform(config.progressBar)
+                .clip(RoundedCornerShape(50))
+                .background(barColor.copy(alpha = 0.18f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(if (data.showProgress) animatedProgress.coerceIn(0f, 1f) else 0f)
+                    .clip(RoundedCornerShape(50))
+                    .background(barColor)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (data.isLandscape) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(26.dp)
+            ) {
+                Text(
+                    text = data.title,
+                    fontSize = 42.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    modifier = Modifier.elementTransform(config.title)
+                )
+                Text(
+                    text = data.countdownText,
+                    fontSize = 54.sp,
+                    fontWeight = FontWeight.Black,
+                    color = countdownColor,
+                    modifier = Modifier.elementTransform(config.countdown),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+                Text(
+                    text = data.timeRangeLine,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = rangeColor,
+                    modifier = Modifier.elementTransform(config.timeRange),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+            }
+        } else {
+            Text(
+                text = data.title,
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                modifier = Modifier.elementTransform(config.title)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = data.countdownText,
+                fontSize = 68.sp,
+                fontWeight = FontWeight.Black,
+                color = countdownColor,
+                modifier = Modifier.elementTransform(config.countdown),
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = data.timeRangeLine,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = rangeColor,
+                modifier = Modifier.elementTransform(config.timeRange),
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+            )
+        }
+    }
+}
+
+// ==================== 规格 10：四宫格无痕极简卡片 ====================
+@Composable
+private fun Style10QuadCleanCards(
+    data: FocusDisplayData,
+    animatedProgress: Float,
+    bottomPadding: Dp,
+    config: FocusCustomConfig,
+    darkBg: Boolean
+) {
+    val cardBg = if (darkBg) Color(0xFF17171B) else Color.White
+    val cardBorder = if (darkBg) Color(0xFF2B2B32) else Color(0xFFE6E4DF)
+    val defaultInk = if (darkBg) Color(0xFFF2F2F5) else Color(0xFF141416)
+    val defaultSub = if (darkBg) Color(0xFFA8A8B2) else Color(0xFF55555E)
+    val defaultAccent = Color(0xFF7B61FF)
+
+    val clockColor = resolveElementColor(config.clock) ?: defaultInk
+    val titleColor = resolveElementColor(config.title) ?: defaultInk
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultAccent
+    val barColor = resolveElementColor(config.progressBar) ?: defaultAccent
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultSub
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(cardBg)
+                    .border(1.5.dp, cardBorder, RoundedCornerShape(26.dp))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
+                    fontSize = if (data.isLandscape) 56.sp else 38.sp,
+                    fontWeight = FontWeight.Black,
+                    color = clockColor,
+                    maxLines = 1,
+                    modifier = Modifier.elementTransform(config.clock),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(cardBg)
+                    .border(1.5.dp, cardBorder, RoundedCornerShape(26.dp))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = data.title,
+                    fontSize = if (data.isLandscape) 48.sp else 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.elementTransform(config.title)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.weight(1.15f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1.15f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(cardBg)
+                    .border(1.5.dp, cardBorder, RoundedCornerShape(26.dp))
+                    .padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = data.countdownText,
+                    fontSize = if (data.isLandscape) 78.sp else 54.sp,
+                    fontWeight = FontWeight.Black,
+                    color = countdownColor,
+                    maxLines = 1,
+                    modifier = Modifier.elementTransform(config.countdown),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.9f)
+                        .height(12.dp)
+                        .elementTransform(config.progressBar)
+                        .clip(RoundedCornerShape(50))
+                        .background(barColor.copy(alpha = 0.20f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(if (data.showProgress) animatedProgress.coerceIn(0f, 1f) else 0f)
+                            .clip(RoundedCornerShape(50))
+                            .background(barColor)
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(0.85f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(cardBg)
+                    .border(1.5.dp, cardBorder, RoundedCornerShape(26.dp))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = data.timeRangeLine,
+                    fontSize = if (data.isLandscape) 26.sp else 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = rangeColor,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
