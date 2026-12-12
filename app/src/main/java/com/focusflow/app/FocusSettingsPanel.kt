@@ -50,7 +50,7 @@ fun isInLightMonitorWindow(hour: Int, startHour: Int, endHour: Int): Boolean {
 fun loadFocusSettings(context: Context): FocusSettings {
     val p = context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
     return FocusSettings(
-        soundPresetIndex = p.getInt("set_sound_idx_v2", 9).coerceIn(0, FocusSoundPreset.entries.lastIndex),
+        soundPresetIndex = p.getInt("set_sound_idx_v3", 0).coerceIn(0, FocusSoundPreset.entries.lastIndex),
         soundVolume = p.getFloat("set_sound_vol", 0.65f).coerceIn(0.05f, 1.0f),
         motionEnabled = p.getBoolean("set_motion_on", true),
         motionSensitivity = p.getInt("set_motion_sens", 1).coerceIn(0, 2),
@@ -64,6 +64,7 @@ fun loadFocusSettings(context: Context): FocusSettings {
         brightLowHour = p.getInt("set_bright_low_h", 21).coerceIn(0, 23),
         lightSensorNightEnabled = p.getBoolean("set_light_sensor_night", true),
         lightSensorEndHour = p.getInt("set_light_sensor_end_h", 23).coerceIn(0, 23),
+        darkAutoSleepWaveEnabled = p.getBoolean("set_dark_auto_sleep_wave", true),
         voiceEnabled = p.getBoolean("set_voice_on", false),
         useChinaMirror = p.getBoolean("set_china_mirror", true),
         autoCheckUpdateEnabled = p.getBoolean("set_auto_upd", true),
@@ -104,7 +105,7 @@ fun loadFocusSettings(context: Context): FocusSettings {
 fun saveFocusSettings(context: Context, s: FocusSettings) {
     context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
         .edit()
-        .putInt("set_sound_idx_v2", s.soundPresetIndex)
+        .putInt("set_sound_idx_v3", s.soundPresetIndex)
         .putFloat("set_sound_vol", s.soundVolume)
         .putBoolean("set_motion_on", s.motionEnabled)
         .putInt("set_motion_sens", s.motionSensitivity)
@@ -118,6 +119,7 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_bright_low_h", s.brightLowHour)
         .putBoolean("set_light_sensor_night", s.lightSensorNightEnabled)
         .putInt("set_light_sensor_end_h", s.lightSensorEndHour)
+        .putBoolean("set_dark_auto_sleep_wave", s.darkAutoSleepWaveEnabled)
         .putBoolean("set_voice_on", s.voiceEnabled)
         .putBoolean("set_china_mirror", s.useChinaMirror)
         .putBoolean("set_auto_upd", s.autoCheckUpdateEnabled)
@@ -1060,6 +1062,20 @@ private fun SystemUpdateSection(
                     onChange(settings.copy(lightSensorEndHour = h))
                 }
                 Text(sensorLiveText, fontSize = 10.sp, color = Color(0xFF2D6A4F), fontWeight = FontWeight.Medium)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("夜间关灯自动播「德尔塔助眠波 (2.5Hz)」", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                    Text("关灯自动开启深度助眠波，重新开灯自动切回你之前选的波", fontSize = 10.sp, color = PanelSub)
+                }
+                Switch(
+                    checked = settings.darkAutoSleepWaveEnabled,
+                    onCheckedChange = { onChange(settings.copy(darkAutoSleepWaveEnabled = it)) }
+                )
             }
         }
         Text(brightDesc, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PanelAccent)

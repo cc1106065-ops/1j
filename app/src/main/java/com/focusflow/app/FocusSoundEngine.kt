@@ -16,6 +16,9 @@ enum class FocusSoundPreset(
     val category: String,
     val benefit: String
 ) {
+    // 专属定制第一名：深度朗读思考拉满波
+    DEEP_READ_THINK("深度朗读思考波 (32Hz+10Hz)", "定制主力", "排第一名：32Hz工作记忆串联 + 10Hz阿尔法稳态，柔和不抢人声，专为逐字朗读与深度思考定制"),
+
     // 噪音与自然声景系（8 种）
     WHITE_NOISE("白噪音", "噪音系", "全频均匀遮蔽突兀环境杂音"),
     PINK_NOISE("粉红噪音", "噪音系", "高频柔和护耳，适合久坐刷题背书"),
@@ -47,7 +50,7 @@ object FocusSoundEngine {
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
-    private val _currentPreset = MutableStateFlow(FocusSoundPreset.ALPHA_10HZ)
+    private val _currentPreset = MutableStateFlow(FocusSoundPreset.DEEP_READ_THINK)
     val currentPreset: StateFlow<FocusSoundPreset> = _currentPreset.asStateFlow()
 
     @Volatile
@@ -64,7 +67,7 @@ object FocusSoundEngine {
     private var running: Boolean = false
 
     @Volatile
-    private var activePreset: FocusSoundPreset = FocusSoundPreset.ALPHA_10HZ
+    private var activePreset: FocusSoundPreset = FocusSoundPreset.DEEP_READ_THINK
 
     private var workerThread: Thread? = null
 
@@ -223,6 +226,7 @@ object FocusSoundEngine {
             var phaseL = 0.0
             var phaseR = 0.0
             var pulsePhase = 0.0
+            var alphaSubPhase = 0.0
 
             val twoPi = 2.0 * PI
             var smoothDuck = 1.0
@@ -260,6 +264,23 @@ object FocusSoundEngine {
                     var right: Double
 
                     when (preset) {
+                        FocusSoundPreset.DEEP_READ_THINK -> {
+                            // 专属 #1：248Hz 温润载波 + 32Hz 低伽马工作记忆差频 + 10Hz 阿尔法稳态包络 + 极轻暖底噪（不抢朗读人声）
+                            phaseL += twoPi * 248.0 / SAMPLE_RATE
+                            phaseR += twoPi * (248.0 + 32.0) / SAMPLE_RATE
+                            pulsePhase += twoPi * 32.0 / SAMPLE_RATE
+                            alphaSubPhase += twoPi * 10.0 / SAMPLE_RATE
+                            if (phaseL > twoPi) phaseL -= twoPi
+                            if (phaseR > twoPi) phaseR -= twoPi
+                            if (pulsePhase > twoPi) pulsePhase -= twoPi
+                            if (alphaSubPhase > twoPi) alphaSubPhase -= twoPi
+
+                            val gammaEnv = 0.78 + 0.22 * sin(pulsePhase)
+                            val alphaEnv = 0.84 + 0.16 * sin(alphaSubPhase)
+                            val softBed = brownOut * 0.18 + pink * 0.14
+                            left = softBed + sin(phaseL) * 0.21 * gammaEnv * alphaEnv
+                            right = softBed + sin(phaseR) * 0.21 * gammaEnv * alphaEnv
+                        }
                         FocusSoundPreset.WHITE_NOISE -> {
                             val s = white * 0.22
                             left = s; right = s

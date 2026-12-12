@@ -575,13 +575,58 @@ fun FocusFlowApp() {
     // 光线传感器监测器（晚上 21:00–23:00 监测房间是否关灯，白天也持续学习开灯照度基线）
     val ambientLightMonitor = remember { AmbientLightMonitor(context) }
     val ambientLightState by ambientLightMonitor.state.collectAsState()
-    DisposableEffect(focusSettings.autoBrightnessEnabled, focusSettings.lightSensorNightEnabled) {
-        if (focusSettings.autoBrightnessEnabled && focusSettings.lightSensorNightEnabled) {
+    DisposableEffect(
+        focusSettings.autoBrightnessEnabled,
+        focusSettings.lightSensorNightEnabled,
+        focusSettings.darkAutoSleepWaveEnabled
+    ) {
+        val needLightSensor = (focusSettings.autoBrightnessEnabled && focusSettings.lightSensorNightEnabled) ||
+            focusSettings.darkAutoSleepWaveEnabled
+        if (needLightSensor) {
             ambientLightMonitor.start()
         } else {
             ambientLightMonitor.stop()
         }
         onDispose { ambientLightMonitor.stop() }
+    }
+
+    // 夜间关灯自动播放德尔塔助眠波 (2.5Hz)，重新开灯自动切回之前选择的声景波
+    var sleepWaveAutoActive by remember { mutableStateOf(false) }
+    var preDarkSoundIndex by remember { mutableIntStateOf(focusSettings.soundPresetIndex) }
+    var preDarkWasPlaying by remember { mutableStateOf(false) }
+    LaunchedEffect(
+        ambientLightState.isRoomDark,
+        focusSettings.darkAutoSleepWaveEnabled,
+        focusSettings.brightHighHour,
+        focusSettings.brightLowHour
+    ) {
+        if (!focusSettings.darkAutoSleepWaveEnabled) {
+            sleepWaveAutoActive = false
+            return@LaunchedEffect
+        }
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val isNightHours = !isInHighBrightnessWindow(h, focusSettings.brightHighHour, focusSettings.brightLowHour)
+
+        if (ambientLightState.isRoomDark && isNightHours && !sleepWaveAutoActive) {
+            preDarkSoundIndex = focusSettings.soundPresetIndex
+            preDarkWasPlaying = FocusSoundEngine.isPlaying.value
+            sleepWaveAutoActive = true
+            val deltaIdx = FocusSoundPreset.DELTA_2_5HZ.ordinal
+            updateSettings(focusSettings.copy(soundPresetIndex = deltaIdx))
+            FocusSoundEngine.start(FocusSoundPreset.DELTA_2_5HZ)
+            toastMessage = "检测到关灯 · 自动开启德尔塔助眠波 (2.5Hz)"
+        } else if (!ambientLightState.isRoomDark && sleepWaveAutoActive) {
+            sleepWaveAutoActive = false
+            val restoreIdx = preDarkSoundIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)
+            val prevPreset = FocusSoundPreset.entries[restoreIdx]
+            updateSettings(focusSettings.copy(soundPresetIndex = restoreIdx))
+            if (FocusSoundEngine.isPlaying.value || preDarkWasPlaying) {
+                FocusSoundEngine.start(prevPreset)
+            } else {
+                FocusSoundEngine.selectPreset(prevPreset, autoPlay = false)
+            }
+            toastMessage = "检测到开灯 · 已切回「${prevPreset.displayName}」"
+        }
     }
 
     // 定时 + 夜间光线传感器自动亮度控制（支持夜间轻碰提亮 8 秒）

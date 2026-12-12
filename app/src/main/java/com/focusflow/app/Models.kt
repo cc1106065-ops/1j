@@ -72,7 +72,7 @@ enum class TouchAction(val title: String, val desc: String) {
 }
 
 data class FocusSettings(
-    val soundPresetIndex: Int = 9, // 默认标准阿尔法波 10Hz
+    val soundPresetIndex: Int = 0, // 默认第1名：深度朗读思考波 (32Hz+10Hz)
     val soundVolume: Float = 0.65f,
     val motionEnabled: Boolean = true,
     val motionSensitivity: Int = 1, // 0=低, 1=中(推荐), 2=高
@@ -88,6 +88,7 @@ data class FocusSettings(
     val brightLowHour: Int = 21, // 晚上几点开始光线监测/低亮 (0..23)
     val lightSensorNightEnabled: Boolean = true, // 晚上 21:00-23:00 光线传感器监测：关灯才降到最低亮度，开灯保持不变
     val lightSensorEndHour: Int = 23, // 光线监测结束时间（默认 23:00 之后统一最低护眼亮度）
+    val darkAutoSleepWaveEnabled: Boolean = true, // 晚上关灯自动播放德尔塔助眠波(2.5Hz)，开灯自动切回之前选的波
     val voiceEnabled: Boolean = false, // 语音控制开关
     val useChinaMirror: Boolean = true,
     val autoCheckUpdateEnabled: Boolean = true, // 每 10 秒自动检测新版本并自动下载安装
