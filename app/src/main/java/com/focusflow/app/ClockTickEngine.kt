@@ -34,9 +34,9 @@ enum class ClockTickPreset(
 }
 
 /**
- * 独立钟表“滴滴”单音节拍合成引擎：
- * 每整秒精准触发同一音调的均匀“滴、滴、滴”单音（非高低交替滴答），
- * 共 14 种从低频到高频的独立音调，可单独开启，也可与 20 种学习声景叠加混音播放。
+ * 毫秒级秒针同步“滴滴”单音引擎：
+ * 使用 MODE_STATIC 预加载低延迟音频轨，直接与屏幕上钟表秒数跳变事件精准锁定，
+ * 每当屏幕秒数翻转的同一毫秒立即发声，实现音画零漂移对齐。
  */
 object ClockTickEngine {
     private const val SAMPLE_RATE = 44100
@@ -51,42 +51,167 @@ object ClockTickEngine {
     private var volume: Float = 0.55f
 
     @Volatile
-    private var running = false
+    private var enabled = false
+
+    private val lock = Object()
 
     @Volatile
-    private var tickThread: Thread? = null
+    private var staticTrack: AudioTrack? = null
+
+    @Volatile
+    private var needsRebuild = true
+
+    @Volatile
+    private var pendingTick = false
+
+    @Volatile
+    private var workerThread: Thread? = null
 
     fun setVolume(vol: Float) {
-        volume = vol.coerceIn(0.05f, 1.0f)
+        val clamped = vol.coerceIn(0.05f, 1.0f)
+        if (clamped != volume) {
+            volume = clamped
+            needsRebuild = true
+        }
     }
 
     fun selectPreset(preset: ClockTickPreset) {
-        currentPreset = preset
-    }
-
-    fun start(preset: ClockTickPreset = currentPreset) {
-        currentPreset = preset
-        if (running) return
-        running = true
-        _isRunning.value = true
-        val t = Thread({ runLoop() }, "ClockTickEngine")
-        tickThread = t
-        t.start()
-    }
-
-    fun stop() {
-        running = false
-        _isRunning.value = false
-        try {
-            tickThread?.interrupt()
-        } catch (_: Exception) {
+        if (preset != currentPreset) {
+            currentPreset = preset
+            needsRebuild = true
         }
-        tickThread = null
     }
 
     fun setEnabled(enable: Boolean, preset: ClockTickPreset = currentPreset) {
-        currentPreset = preset
-        if (enable) start(preset) else stop()
+        if (preset != currentPreset) {
+            currentPreset = preset
+            needsRebuild = true
+        }
+        enabled = enable
+        _isRunning.value = enable
+        if (enable) {
+            ensureWorkerRunning()
+        } else {
+            stop()
+        }
+    }
+
+    /**
+     * 由屏幕时钟秒数跳变时精准调用，确保“滴”声与屏幕秒针翻页在同一毫秒触发
+     */
+    fun triggerExactSecondTick() {
+        if (!enabled) return
+        ensureWorkerRunning()
+        synchronized(lock) {
+            pendingTick = true
+            lock.notifyAll()
+        }
+    }
+
+    fun stop() {
+        enabled = false
+        _isRunning.value = false
+        synchronized(lock) {
+            pendingTick = false
+            lock.notifyAll()
+        }
+        try {
+            workerThread?.interrupt()
+        } catch (_: Exception) {
+        }
+        workerThread = null
+        releaseStaticTrack()
+    }
+
+    private fun ensureWorkerRunning() {
+        val t = workerThread
+        if (t != null && t.isAlive) return
+        val next = Thread({ runWorker() }, "ClockTickSyncWorker")
+        workerThread = next
+        next.start()
+    }
+
+    private fun releaseStaticTrack() {
+        try {
+            staticTrack?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            staticTrack?.release()
+        } catch (_: Exception) {
+        }
+        staticTrack = null
+    }
+
+    private fun buildStaticTrack(pcm: ShortArray): AudioTrack {
+        val byteLen = (pcm.size * 2).coerceAtLeast(1024)
+        val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(byteLen)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            AudioTrack(
+                AudioManager.STREAM_MUSIC,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                byteLen,
+                AudioTrack.MODE_STATIC
+            )
+        }
+        track.write(pcm, 0, pcm.size)
+        return track
+    }
+
+    private fun runWorker() {
+        try {
+            while (enabled) {
+                synchronized(lock) {
+                    while (enabled && !pendingTick) {
+                        lock.wait()
+                    }
+                    pendingTick = false
+                }
+                if (!enabled) break
+
+                if (needsRebuild || staticTrack == null) {
+                    releaseStaticTrack()
+                    val pcm = synthesizeBeep(currentPreset)
+                    staticTrack = buildStaticTrack(pcm)
+                    needsRebuild = false
+                }
+
+                val track = staticTrack ?: continue
+                try {
+                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        track.stop()
+                    }
+                    track.reloadStaticData()
+                    track.play()
+                } catch (_: Exception) {
+                    needsRebuild = true
+                }
+            }
+        } catch (_: InterruptedException) {
+        } catch (_: Exception) {
+        } finally {
+            releaseStaticTrack()
+        }
     }
 
     /**
@@ -103,9 +228,8 @@ object ClockTickEngine {
                 System.arraycopy(beepPcm, 0, merged, 0, beepPcm.size)
                 System.arraycopy(beepPcm, 0, merged, beepPcm.size + gapSamples, beepPcm.size)
 
-                track = createAudioTrack(merged.size * 2)
+                track = buildStaticTrack(merged)
                 track.play()
-                track.write(merged, 0, merged.size)
                 Thread.sleep(720L)
             } catch (_: Exception) {
             } finally {
@@ -116,86 +240,6 @@ object ClockTickEngine {
                 }
             }
         }, "ClockTickPreview").start()
-    }
-
-    private fun createAudioTrack(bufferBytes: Int): AudioTrack {
-        val minBuf = AudioTrack.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(4096)
-        val size = bufferBytes.coerceAtLeast(minBuf)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(size)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-        } else {
-            @Suppress("DEPRECATION")
-            AudioTrack(
-                AudioManager.STREAM_MUSIC,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                size,
-                AudioTrack.MODE_STREAM
-            )
-        }
-    }
-
-    private fun runLoop() {
-        var track: AudioTrack? = null
-        try {
-            val chunkSamples = SAMPLE_RATE / 10
-            track = createAudioTrack(chunkSamples * 4)
-            track.play()
-
-            val silence = ShortArray(2048)
-            var lastSec = -1L
-
-            while (running) {
-                val nowMs = System.currentTimeMillis()
-                val sec = nowMs / 1000L
-                if (sec != lastSec) {
-                    lastSec = sec
-                    // 每一秒都是完全统一的同音调“滴”
-                    val pcm = synthesizeBeep(currentPreset)
-                    track.write(pcm, 0, pcm.size)
-                } else {
-                    val waitMs = (1000L - (nowMs % 1000L)).coerceIn(10L, 120L)
-                    try {
-                        Thread.sleep(waitMs)
-                    } catch (_: InterruptedException) {
-                        if (!running) break
-                    }
-                    if (waitMs >= 100L) {
-                        track.write(silence, 0, 256)
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        } finally {
-            try {
-                track?.stop()
-                track?.release()
-            } catch (_: Exception) {
-            }
-            running = false
-            _isRunning.value = false
-        }
     }
 
     private fun synthesizeBeep(preset: ClockTickPreset): ShortArray {

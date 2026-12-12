@@ -241,19 +241,26 @@ private fun formatDurationSec(sec: Int): String {
 }
 
 @Composable
-private fun rememberClockParts(): Triple<String, String, String> {
-    val hFmt = remember { SimpleDateFormat("HH", Locale.getDefault()) }
-    val mFmt = remember { SimpleDateFormat("mm", Locale.getDefault()) }
-    val sFmt = remember { SimpleDateFormat("ss", Locale.getDefault()) }
+private fun rememberSyncedClockNowMs(): Long {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
+        var lastSec = System.currentTimeMillis() / 1000L
         while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(500L)
+            val cur = System.currentTimeMillis()
+            val curSec = cur / 1000L
+            if (curSec != lastSec) {
+                lastSec = curSec
+                nowMs = cur
+                // 屏幕秒数跳变的同一毫秒触发“滴”声，实现音画零漂移对齐
+                ClockTickEngine.triggerExactSecondTick()
+            } else {
+                nowMs = cur
+            }
+            val waitMs = (1000L - (System.currentTimeMillis() % 1000L)).coerceIn(8L, 1000L)
+            delay(waitMs)
         }
     }
-    val d = Date(nowMs)
-    return Triple(hFmt.format(d), mFmt.format(d), sFmt.format(d))
+    return nowMs
 }
 
 @Composable
@@ -279,6 +286,8 @@ fun FocusFlowApp() {
     var schedulePeekOpen by remember { mutableStateOf(false) }
     var schedulePeekTab by remember { mutableIntStateOf(0) } // 0=今日日程, 1=今日任务, 2=日程+任务同屏
     var schedulePeekSec by remember { mutableIntStateOf(0) }
+    var weatherText by remember { mutableStateOf(WangduWeatherHelper.loadCached(context)) }
+    val syncedNowMs = rememberSyncedClockNowMs()
     var deepWorkRecords by remember { mutableStateOf(DeepWorkStore.loadAll(context)) }
     var weekGoal by remember { mutableIntStateOf(DeepWorkStore.loadWeekGoal(context)) }
     val todayKey = DeepWorkStore.todayKey()
@@ -356,6 +365,17 @@ fun FocusFlowApp() {
         ClockTickEngine.setVolume(focusSettings.tickSoundVolume)
         val tp = ClockTickPreset.entries[focusSettings.tickSoundIndex.coerceIn(0, ClockTickPreset.entries.lastIndex)]
         ClockTickEngine.setEnabled(focusSettings.tickSoundEnabled, tp)
+    }
+
+    // 每 15 分钟后台刷新一次河北省保定市望都县实时天气与温度
+    LaunchedEffect(Unit) {
+        while (true) {
+            val fresh = WangduWeatherHelper.fetchLatest(context)
+            if (fresh.isNotBlank()) {
+                weatherText = fresh
+            }
+            delay(15 * 60 * 1000L)
+        }
     }
 
     // 实时 OTA 更新循环：开启后每 10 秒自动检测新版本，发现即自动下载并自动打开系统安装界面
@@ -890,6 +910,8 @@ fun FocusFlowApp() {
                 styleNextTrigger = styleNextTrigger,
                 motionState = motionState,
                 showMotionStatusLight = focusSettings.showMotionStatusLight,
+                syncedNowMs = syncedNowMs,
+                weatherText = weatherText,
                 onStartTaskEarly = { task ->
                     FocusTimerService.startManualFocus(
                         context = context,
@@ -1398,6 +1420,8 @@ fun FocusScreen(
     styleNextTrigger: Int = 0,
     motionState: StandMotionState = StandMotionState.DISABLED,
     showMotionStatusLight: Boolean = true,
+    syncedNowMs: Long = System.currentTimeMillis(),
+    weatherText: String = "",
     onStartTaskEarly: (QueuedTask) -> Unit,
     onReturnAuto: () -> Unit
 ) {
@@ -1405,7 +1429,15 @@ fun FocusScreen(
     val prefs = remember { context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE) }
     val savedStyle = initialStyleIndex.coerceIn(0, FocusStyleList.lastIndex)
 
-    val (clockH, clockM, clockS) = rememberClockParts()
+    val hFmt = remember { SimpleDateFormat("HH", Locale.getDefault()) }
+    val mFmt = remember { SimpleDateFormat("mm", Locale.getDefault()) }
+    val sFmt = remember { SimpleDateFormat("ss", Locale.getDefault()) }
+    val nowDate = Date(syncedNowMs)
+    val clockH = hFmt.format(nowDate)
+    val clockM = mFmt.format(nowDate)
+    val clockS = sFmt.format(nowDate)
+    val minuteBucket = syncedNowMs / 60_000L
+    val ambientMeta = remember(minuteBucket) { LunarCalendarHelper.currentAmbientMeta(syncedNowMs) }
     val bottomPadding = if (dockVisible) (if (isLandscape) 64.dp else 82.dp) else 0.dp
     val coroutineScope = rememberCoroutineScope()
 
@@ -1474,7 +1506,9 @@ fun FocusScreen(
                     clockM = clockM,
                     clockS = clockS,
                     isLandscape = isLandscape,
-                    dockVisible = dockVisible
+                    dockVisible = dockVisible,
+                    ambientMeta = ambientMeta,
+                    weatherText = weatherText
                 )
                 Box(modifier = Modifier.fillMaxSize()) {
                     val pageCfg = styleConfigs.getOrElse(styleIdx) { FocusCustomConfig() }
@@ -1597,7 +1631,9 @@ private fun buildDisplayData(
     clockM: String,
     clockS: String,
     isLandscape: Boolean,
-    dockVisible: Boolean
+    dockVisible: Boolean,
+    ambientMeta: AmbientClockMeta,
+    weatherText: String
 ): FocusDisplayData {
     if (timerState.isManualMode && timerState.currentIndex !in queue.indices) {
         val mins = (timerState.totalSeconds / 60).coerceAtLeast(1)
@@ -1612,7 +1648,11 @@ private fun buildDisplayData(
             clockSecond = clockS,
             isLandscape = isLandscape,
             dockVisible = dockVisible,
-            clockOnlyMode = false
+            clockOnlyMode = false,
+            greeting = ambientMeta.greeting,
+            dateLine = ambientMeta.dateLine,
+            weekLunarLine = ambientMeta.weekLunarLine,
+            weatherText = weatherText
         )
     }
 
@@ -1629,7 +1669,11 @@ private fun buildDisplayData(
             clockSecond = clockS,
             isLandscape = isLandscape,
             dockVisible = dockVisible,
-            clockOnlyMode = true
+            clockOnlyMode = true,
+            greeting = ambientMeta.greeting,
+            dateLine = ambientMeta.dateLine,
+            weekLunarLine = ambientMeta.weekLunarLine,
+            weatherText = weatherText
         )
     }
 
@@ -1654,7 +1698,11 @@ private fun buildDisplayData(
         clockSecond = clockS,
         isLandscape = isLandscape,
         dockVisible = dockVisible,
-        clockOnlyMode = false
+        clockOnlyMode = false,
+        greeting = ambientMeta.greeting,
+        dateLine = ambientMeta.dateLine,
+        weekLunarLine = ambientMeta.weekLunarLine,
+        weatherText = weatherText
     )
 }
 

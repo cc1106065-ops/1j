@@ -141,7 +141,11 @@ data class FocusDisplayData(
     val clockSecond: String,
     val isLandscape: Boolean,
     val dockVisible: Boolean,
-    val clockOnlyMode: Boolean = false
+    val clockOnlyMode: Boolean = false,
+    val greeting: String = "",
+    val dateLine: String = "",
+    val weekLunarLine: String = "",
+    val weatherText: String = ""
 )
 
 @Composable
@@ -219,6 +223,24 @@ fun FocusStyleContent(
             )
             18 -> StyleFullBleedGiantDualCard(data, animatedProgress, bottomPadding, config, darkBg)
             else -> StyleCountdownHeroCard(data, animatedProgress, bottomPadding, config, darkBg)
+        }
+
+        // 所有 20 套规格在专注日程模式下，顶部居中轻显「日期 · 星期农历 · 天气温度」
+        val infoParts = listOf(data.dateLine, data.weekLunarLine, data.weatherText).filter { it.isNotBlank() }
+        if (infoParts.isNotEmpty()) {
+            val ambientColor = if (darkBg) Color(0xAAFFFFFF) else Color(0x99141416)
+            Text(
+                text = infoParts.joinToString("  ·  "),
+                fontSize = if (data.isLandscape) 13.sp else 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = ambientColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(top = 6.dp, start = 56.dp, end = 56.dp)
+            )
         }
     }
 }
@@ -2001,9 +2023,9 @@ private fun StyleFullBleedTriCard(
 
 
 /**
- * 当前无进行中日程时的极简纯时钟视图：
- * 隐藏“暂无日程 / 等待同步 / 00:00 / 进度条”等一切干扰元素，满屏居中只显示当前时间，
- * 同时完整保留当前规格的卡片/无卡风格、防刘海安全区以及自定义时间大小/位置/颜色/纯黑背景。
+ * 当前无进行中日程时的极简氛围时钟视图（复刻高颜值桌面时钟构图）：
+ * 顶部居中自动时段问候（如「中午好!」），中间大号时间（随 20 套规格自动匹配卡片或巨字），
+ * 底部三栏展示「公历日期 | 星期+农历 | 望都县实时天气温度（不含地名）」。
  */
 @Composable
 private fun PureClockOnlyView(
@@ -2014,7 +2036,9 @@ private fun PureClockOnlyView(
     darkBg: Boolean
 ) {
     val isCardStyle = styleIndex in setOf(4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)
-    val defaultInk = if (darkBg) Color(0xFFF5F5F7) else Color(0xFF141414)
+    val isDualCard = styleIndex == 18
+    val defaultInk = if (darkBg) Color(0xFFF5F5F7) else Color(0xFF141416)
+    val defaultSub = if (darkBg) Color(0xFFA8A8B4) else Color(0xFF3E3E46)
     val clockColor = resolveElementColor(config.clock) ?: defaultInk
     val cardBg = when {
         darkBg -> Color(0xFF1A1A1E)
@@ -2023,66 +2047,125 @@ private fun PureClockOnlyView(
     }
     val cardBorder = if (darkBg) Color(0xFF2D2D34) else Color(0xFFE6E2DA)
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.displayCutout)
             .padding(
-                start = if (data.isLandscape) 24.dp else 18.dp,
-                end = if (data.isLandscape) 24.dp else 18.dp,
-                top = 12.dp,
-                bottom = bottomPadding
+                start = if (data.isLandscape) 26.dp else 18.dp,
+                end = if (data.isLandscape) 26.dp else 18.dp,
+                top = if (data.isLandscape) 16.dp else 28.dp,
+                bottom = bottomPadding + (if (data.isLandscape) 16.dp else 24.dp)
             ),
-        contentAlignment = Alignment.Center
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        if (isCardStyle) {
-            val digitSp = if (data.isLandscape) 128.sp else 64.sp
-            val cardHeight = if (data.isLandscape) 220.dp else 128.dp
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .elementTransform(config.clock),
-                horizontalArrangement = Arrangement.spacedBy(if (data.isLandscape) 16.dp else 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf(data.clockHour, data.clockMinute, data.clockSecond).forEach { part ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(cardHeight)
-                            .clip(RoundedCornerShape(if (data.isLandscape) 28.dp else 20.dp))
-                            .background(cardBg)
-                            .border(1.dp, cardBorder, RoundedCornerShape(if (data.isLandscape) 28.dp else 20.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = part,
-                            fontSize = digitSp,
-                            fontWeight = FontWeight.Black,
-                            color = clockColor,
-                            letterSpacing = (-2).sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+        // 顶部居中问候语（如「中午好!」）
+        Text(
+            text = data.greeting.ifBlank { "专注时刻!" },
+            fontSize = if (data.isLandscape) 26.sp else 22.sp,
+            fontWeight = FontWeight.Medium,
+            color = defaultSub,
+            maxLines = 1
+        )
+
+        // 中部超大时钟主体
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isCardStyle) {
+                val digitSp = when {
+                    isDualCard && data.isLandscape -> 146.sp
+                    isDualCard -> 88.sp
+                    data.isLandscape -> 122.sp
+                    else -> 62.sp
+                }
+                val cardHeight = if (data.isLandscape) 196.dp else 124.dp
+                val parts = if (isDualCard) {
+                    listOf(data.clockHour, data.clockMinute)
+                } else {
+                    listOf(data.clockHour, data.clockMinute, data.clockSecond)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .elementTransform(config.clock),
+                    horizontalArrangement = Arrangement.spacedBy(if (data.isLandscape) 14.dp else 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    parts.forEach { part ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(cardHeight)
+                                .clip(RoundedCornerShape(if (data.isLandscape) 26.dp else 20.dp))
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, RoundedCornerShape(if (data.isLandscape) 26.dp else 20.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = part,
+                                fontSize = digitSp,
+                                fontWeight = FontWeight.Black,
+                                color = clockColor,
+                                letterSpacing = (-2).sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                            )
+                        }
                     }
                 }
+            } else {
+                val bigSp = if (data.isLandscape) 136.sp else 68.sp
+                Text(
+                    text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
+                    fontSize = bigSp,
+                    fontWeight = FontWeight.Black,
+                    color = clockColor,
+                    letterSpacing = (-2).sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.elementTransform(config.clock),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
             }
-        } else {
-            val bigSp = if (data.isLandscape) 142.sp else 72.sp
+        }
+
+        // 底部三栏信息：公历日期 | 星期 + 农历 | 实时天气与温度（不显示地名）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
-                fontSize = bigSp,
-                fontWeight = FontWeight.Black,
-                color = clockColor,
-                letterSpacing = (-3).sp,
+                text = data.dateLine,
+                fontSize = if (data.isLandscape) 20.sp else 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = defaultSub,
                 maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.elementTransform(config.clock)
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+            )
+            Text(
+                text = data.weekLunarLine,
+                fontSize = if (data.isLandscape) 20.sp else 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = defaultSub,
+                maxLines = 1
+            )
+            Text(
+                text = data.weatherText.ifBlank { "天气更新中" },
+                fontSize = if (data.isLandscape) 20.sp else 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = defaultSub,
+                maxLines = 1
             )
         }
     }
 }
-
 
 /**
  * 规格 14~18：用户最爱的无横线满屏三卡系列（暗夜纯黑 / 清新薄荷 / 晴空静蓝 / 柔薰衣草 / 超粗进度条）
