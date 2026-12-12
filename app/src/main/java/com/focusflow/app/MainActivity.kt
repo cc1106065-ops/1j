@@ -514,6 +514,24 @@ fun FocusFlowApp() {
         }
     }
 
+    // 在专注时钟主界面，底部 Dock 栏 10 秒后自动隐藏（点右下角小箭头可随时再呼出）
+    LaunchedEffect(
+        selectedTab,
+        dockVisible,
+        showEditPanel,
+        showSettingsPanel,
+        schedulePeekOpen,
+        showNewTaskDialog,
+        showVpnPromptDialog
+    ) {
+        if (selectedTab == 2 && dockVisible && !showEditPanel && !showSettingsPanel &&
+            !schedulePeekOpen && !showNewTaskDialog && !showVpnPromptDialog
+        ) {
+            delay(10_000L)
+            dockVisible = false
+        }
+    }
+
     val openSchedulePeek: (Int) -> Unit = { tab ->
         val dur = focusSettings.schedulePeekDurationSec
         schedulePeekTab = tab.coerceIn(0, 2)

@@ -99,6 +99,17 @@ fun isDarkBgColor(color: Color): Boolean {
     return lum < 0.45f
 }
 
+private fun fitCountdownFontSize(base: TextUnit, text: String): TextUnit {
+    val len = text.length
+    val factor = when {
+        len >= 8 -> 0.62f
+        len == 7 -> 0.72f
+        len == 6 -> 0.84f
+        else -> 1.0f
+    }
+    return (base.value * factor).sp
+}
+
 private fun Modifier.elementTransform(el: ElementStyleConfig): Modifier = this.graphicsLayer {
     val s = el.scalePercent.coerceIn(50, 200) / 100f
     scaleX = s
@@ -296,12 +307,13 @@ private fun RingWidget(
         }
         Text(
             text = countdownText,
-            fontSize = countdownSize,
+            fontSize = fitCountdownFontSize(countdownSize, countdownText),
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Bold,
             color = countdownColor,
             letterSpacing = 1.sp,
             maxLines = 1,
+            softWrap = false,
             modifier = Modifier.elementTransform(countdownCfg),
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
         )
@@ -516,11 +528,13 @@ private fun GiantPosterLayout(
             ) {
                 Text(
                     text = data.countdownText,
-                    fontSize = 122.sp,
+                    fontSize = fitCountdownFontSize(122.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
-                    lineHeight = 122.sp,
+                    lineHeight = fitCountdownFontSize(122.sp, data.countdownText),
                     modifier = Modifier.elementTransform(config.countdown),
+                    maxLines = 1,
+                    softWrap = false,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Spacer(modifier = Modifier.height(14.dp))
@@ -606,10 +620,12 @@ private fun GiantPosterLayout(
             Spacer(modifier = Modifier.height(20.dp))
             Text(
                 text = data.countdownText,
-                fontSize = 108.sp,
+                fontSize = fitCountdownFontSize(108.sp, data.countdownText),
                 fontWeight = FontWeight.Black,
                 color = countdownColor,
                 modifier = Modifier.elementTransform(config.countdown),
+                maxLines = 1,
+                softWrap = false,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(18.dp))
@@ -750,11 +766,13 @@ private fun Style4BraunMinimal(
             ) {
                 Text(
                     text = data.countdownText,
-                    fontSize = 116.sp,
+                    fontSize = fitCountdownFontSize(116.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
-                    lineHeight = 116.sp,
+                    lineHeight = fitCountdownFontSize(116.sp, data.countdownText),
                     modifier = Modifier.elementTransform(config.countdown),
+                    maxLines = 1,
+                    softWrap = false,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Text(
@@ -816,10 +834,12 @@ private fun Style4BraunMinimal(
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = data.countdownText,
-                fontSize = 104.sp,
+                fontSize = fitCountdownFontSize(104.sp, data.countdownText),
                 fontWeight = FontWeight.Black,
                 color = countdownColor,
                 modifier = Modifier.elementTransform(config.countdown),
+                maxLines = 1,
+                softWrap = false,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(18.dp))
@@ -957,10 +977,12 @@ private fun Style5WhiteFlipClock(
                 )
                 Text(
                     text = data.countdownText,
-                    fontSize = 52.sp,
+                    fontSize = fitCountdownFontSize(52.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
                     modifier = Modifier.elementTransform(config.countdown),
+                    maxLines = 1,
+                    softWrap = false,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Text(
@@ -983,10 +1005,12 @@ private fun Style5WhiteFlipClock(
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = data.countdownText,
-                fontSize = 66.sp,
+                fontSize = fitCountdownFontSize(66.sp, data.countdownText),
                 fontWeight = FontWeight.Black,
                 color = countdownColor,
                 modifier = Modifier.elementTransform(config.countdown),
+                maxLines = 1,
+                softWrap = false,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -1100,11 +1124,13 @@ private fun Style6TimeTimerPie(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = data.countdownText,
-                    fontSize = 96.sp,
+                    fontSize = fitCountdownFontSize(96.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
-                    lineHeight = 96.sp,
+                    lineHeight = fitCountdownFontSize(96.sp, data.countdownText),
                     modifier = Modifier.elementTransform(config.countdown),
+                    maxLines = 1,
+                    softWrap = false,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1165,10 +1191,12 @@ private fun Style6TimeTimerPie(
             Spacer(modifier = Modifier.height(18.dp))
             Text(
                 text = data.countdownText,
-                fontSize = 72.sp,
+                fontSize = fitCountdownFontSize(72.sp, data.countdownText),
                 fontWeight = FontWeight.Black,
                 color = countdownColor,
                 modifier = Modifier.elementTransform(config.countdown),
+                maxLines = 1,
+                softWrap = false,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -1439,11 +1467,13 @@ private fun Style8WarmCardSplit(
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = data.countdownText,
-                    fontSize = 96.sp,
+                    fontSize = fitCountdownFontSize(96.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
-                    lineHeight = 96.sp,
+                    lineHeight = fitCountdownFontSize(96.sp, data.countdownText),
                     modifier = Modifier.elementTransform(config.countdown),
+                    maxLines = 1,
+                    softWrap = false,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Spacer(modifier = Modifier.height(18.dp))
@@ -1503,10 +1533,12 @@ private fun Style8WarmCardSplit(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = data.countdownText,
-                    fontSize = 90.sp,
+                    fontSize = fitCountdownFontSize(90.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
                     modifier = Modifier.elementTransform(config.countdown),
+                    maxLines = 1,
+                    softWrap = false,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Spacer(modifier = Modifier.height(18.dp))
@@ -1622,10 +1654,12 @@ private fun Style9GiantDualCards(
                 )
                 Text(
                     text = data.countdownText,
-                    fontSize = 54.sp,
+                    fontSize = fitCountdownFontSize(54.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
                     modifier = Modifier.elementTransform(config.countdown),
+                    maxLines = 1,
+                    softWrap = false,
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Text(
@@ -1648,10 +1682,12 @@ private fun Style9GiantDualCards(
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = data.countdownText,
-                fontSize = 68.sp,
+                fontSize = fitCountdownFontSize(68.sp, data.countdownText),
                 fontWeight = FontWeight.Black,
                 color = countdownColor,
                 modifier = Modifier.elementTransform(config.countdown),
+                maxLines = 1,
+                softWrap = false,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -1759,10 +1795,11 @@ private fun Style10QuadCleanCards(
             ) {
                 Text(
                     text = data.countdownText,
-                    fontSize = if (data.isLandscape) 78.sp else 54.sp,
+                    fontSize = fitCountdownFontSize(if (data.isLandscape) 78.sp else 54.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
                     maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.elementTransform(config.countdown),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
@@ -1947,10 +1984,11 @@ private fun StyleFullBleedTriCard(
                 )
                 Text(
                     text = data.countdownText,
-                    fontSize = if (countdownHero) 82.sp else 68.sp,
+                    fontSize = fitCountdownFontSize(if (countdownHero) 82.sp else 68.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
                     maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
                         .elementTransform(config.countdown),
@@ -2003,10 +2041,12 @@ private fun StyleFullBleedTriCard(
             )
             Text(
                 text = data.countdownText,
-                fontSize = 86.sp,
+                fontSize = fitCountdownFontSize(86.sp, data.countdownText),
                 fontWeight = FontWeight.Black,
                 color = countdownColor,
                 modifier = Modifier.elementTransform(config.countdown),
+                maxLines = 1,
+                softWrap = false,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Text(
@@ -2254,10 +2294,11 @@ private fun StyleThemedFullBleedTriCard(
                 )
                 Text(
                     text = data.countdownText,
-                    fontSize = 72.sp,
+                    fontSize = fitCountdownFontSize(72.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
                     maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
                         .elementTransform(config.countdown),
@@ -2310,10 +2351,12 @@ private fun StyleThemedFullBleedTriCard(
             )
             Text(
                 text = data.countdownText,
-                fontSize = 84.sp,
+                fontSize = fitCountdownFontSize(84.sp, data.countdownText),
                 fontWeight = FontWeight.Black,
                 color = countdownColor,
                 modifier = Modifier.elementTransform(config.countdown),
+                maxLines = 1,
+                softWrap = false,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Text(
@@ -2414,10 +2457,11 @@ private fun StyleFullBleedGiantDualCard(
                 )
                 Text(
                     text = data.countdownText,
-                    fontSize = 72.sp,
+                    fontSize = fitCountdownFontSize(72.sp, data.countdownText),
                     fontWeight = FontWeight.Black,
                     color = countdownColor,
                     maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
                         .elementTransform(config.countdown),
@@ -2463,10 +2507,12 @@ private fun StyleFullBleedGiantDualCard(
             Text(data.title, fontSize = 46.sp, fontWeight = FontWeight.Black, color = titleColor, modifier = Modifier.elementTransform(config.title))
             Text(
                 text = data.countdownText,
-                fontSize = 86.sp,
+                fontSize = fitCountdownFontSize(86.sp, data.countdownText),
                 fontWeight = FontWeight.Black,
                 color = countdownColor,
                 modifier = Modifier.elementTransform(config.countdown),
+                maxLines = 1,
+                softWrap = false,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Text(data.timeRangeLine, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = rangeColor, modifier = Modifier.elementTransform(config.timeRange))
@@ -2518,7 +2564,7 @@ private fun StyleCountdownHeroCard(
         ) {
             Text(
                 text = data.countdownText,
-                fontSize = if (data.isLandscape) 156.sp else 92.sp,
+                fontSize = fitCountdownFontSize(if (data.isLandscape) 156.sp else 92.sp, data.countdownText),
                 fontWeight = FontWeight.Black,
                 color = countdownColor,
                 letterSpacing = (-3).sp,
