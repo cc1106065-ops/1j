@@ -243,6 +243,7 @@ object FocusSoundEngine {
             var swellPhase = 0.0
             var swellPhase2 = 0.0
             var oceanLp = 0.0
+            var deltaBedLp = 0.0
 
             // 真实自然雨滴（4 路：叶片/地面湿润滴落，聚焦 850–2500Hz 小扬声器清晰频段）
             val natDropEnv = DoubleArray(4)
@@ -488,6 +489,25 @@ object FocusSoundEngine {
                             val swell = 0.78 + 0.22 * sin(swellPhase)
                             val s = (oceanLp * 1.45) * swell
                             left = s; right = s
+                        }
+                        FocusSoundPreset.DELTA_2_5HZ -> {
+                            // 德尔塔助眠波 (2.5Hz) 小扬声器轻度优化：
+                            // 保留原味 2.5Hz 慢波节律，载波微调至 216Hz 并叠加极轻 18% 二次温润泛音（432Hz 心理低频补偿），
+                            // 搭配柔和低通暖底噪，让 OPPO A3 小喇叭外放温润清晰不发虚、不刺耳
+                            phaseL += twoPi * 216.0 / SAMPLE_RATE
+                            phaseR += twoPi * (216.0 + 2.5) / SAMPLE_RATE
+                            pulsePhase += twoPi * 2.5 / SAMPLE_RATE
+                            if (phaseL > twoPi) phaseL -= twoPi
+                            if (phaseR > twoPi) phaseR -= twoPi
+                            if (pulsePhase > twoPi) pulsePhase -= twoPi
+
+                            val isoEnv = 0.72 + 0.28 * sin(pulsePhase)
+                            val rawBed = brownOut * 0.24 + pink * 0.22
+                            deltaBedLp += 0.14 * (rawBed - deltaBedLp)
+                            val toneL = (sin(phaseL) * 0.84 + sin(phaseL * 2.0) * 0.16) * 0.23 * isoEnv
+                            val toneR = (sin(phaseR) * 0.84 + sin(phaseR * 2.0) * 0.16) * 0.23 * isoEnv
+                            left = tanh((deltaBedLp * 0.92 + toneL) * 0.95) * 0.92
+                            right = tanh((deltaBedLp * 0.92 + toneR) * 0.95) * 0.92
                         }
                         else -> {
                             // 12 种学习专用脑波：载波 220Hz–320Hz（适配手机外放扬声器与耳机）+ 双耳差频 + 等时脉冲调幅
