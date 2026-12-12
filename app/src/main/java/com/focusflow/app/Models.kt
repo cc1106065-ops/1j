@@ -57,7 +57,8 @@ enum class TouchAction(val title: String, val desc: String) {
     TOGGLE_DOCK("显示 / 隐藏底部栏", "呼出或隐藏底部 Dock"),
     PLAY_CHIME("播放清脆专注提示音", "发出一声柔和冥想钵叮咚声"),
     TOGGLE_VOICE("开关离线语音控制", "开启/关闭内置离线中文语音监听"),
-    SHOW_SCHEDULE_20S("查看今日全部日程（20秒）", "弹出今天所有日程，20 秒后自动恢复时钟")
+    SHOW_SCHEDULE_20S("查看今日全部日程（可调时长）", "弹出今日全部日程并可打勾联动记分板"),
+    TOGGLE_TICK("开关钟表滴答声", "开启/关闭当前所选钟表秒针滴答声")
 }
 
 data class FocusSettings(
@@ -66,12 +67,25 @@ data class FocusSettings(
     val motionEnabled: Boolean = true,
     val motionSensitivity: Int = 1, // 0=低, 1=中(推荐), 2=高
     val pokeUpActionIndex: Int = 10, // 默认从下往上戳：开关离线语音控制
-    val pokeDownActionIndex: Int = 11, // 默认从上往下戳：查看今日全部日程（20秒）
+    val pokeDownActionIndex: Int = 11, // 默认从上往下戳：查看今日全部日程
+    val schedulePeekDurationSec: Int = 20, // 0=不自动关闭, 10/20/30/40/60/300/600
+    val showMotionStatusLight: Boolean = true, // 右上角红/黄/绿感应状态灯开关
     val autoBrightnessEnabled: Boolean = true,
     val brightHighHour: Int = 8, // 早上几点自动最高亮度 (0..23)
     val brightLowHour: Int = 21, // 晚上几点自动最低亮度 (0..23)
     val voiceEnabled: Boolean = false, // 语音控制开关
-    val useChinaMirror: Boolean = true
+    val useChinaMirror: Boolean = true,
+    // 振动提醒自定义参数
+    val vibrateOnFinish: Boolean = true, // 倒计时/任务结束时振动
+    val vibrateOnStart: Boolean = true, // 下一个任务开始时振动
+    val vibrateDurationMs: Int = 220, // 单次振动时长 (50..1000ms)
+    val vibrateGapMs: Int = 160, // 振动间隔/频率控制 (50..1000ms)
+    val vibrateCount: Int = 2, // 连续振动次数 (1..6)
+    val vibrateAmplitude: Int = 85, // 振动强度百分比 (20..100%)
+    // 钟表滴答声设置
+    val tickSoundEnabled: Boolean = false,
+    val tickSoundIndex: Int = 0,
+    val tickSoundVolume: Float = 0.55f
 )
 
 data class TimerState(

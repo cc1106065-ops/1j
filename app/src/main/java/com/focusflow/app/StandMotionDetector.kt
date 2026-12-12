@@ -19,19 +19,19 @@ enum class PokeDirection(val label: String) {
 
 enum class StandMotionState(val label: String) {
     DISABLED("已关闭"),
+    TOUCH_PAUSED("触屏操作中 · 已暂停感应"),
     SETTLING("等待支架完全静止…"),
     ARMED("已静止就绪 · 可上下戳触发"),
     COOLDOWN("已触发 · 等待支架回稳…")
 }
 
 /**
- * 专为支架横屏/竖屏设计的【上下方向识别 + 防回弹抖动】传感器监测器：
+ * 专为支架横屏/竖屏设计的【上下方向识别 + 触屏自动暂停 + 防回弹抖动】传感器监测器：
+ * - 手指触摸屏幕期间自动暂停检测（红灯），松手后进入 1.2 秒冷却 + 2.5 秒静止回稳才恢复绿灯就绪，彻底杜绝点屏幕误触！
  * - 自动通过静态重力向量确定真实世界的「向上」单位方向 u = g / |g|（无论刘海在左、在右还是竖屏均自动适配）。
- * - 放上支架后必须连续 2.5 秒完全静止进入 ARMED 就绪状态；
  * - 就绪后瞬间捕获第一波垂直线性加速度投影 aUp = a_linear · u：
  *     aUp > +阈值 -> 从下往上戳 (PokeDirection.UP)
  *     aUp < -阈值 -> 从上往下戳 (PokeDirection.DOWN)
- * - 触发后立刻进入 1.5 秒硬冷却，再重新等支架完全停稳 2.5 秒，彻底忽略软支架的反向回弹！
  */
 class StandMotionDetector(
     context: Context,
@@ -45,14 +45,18 @@ class StandMotionDetector(
     private val _state = MutableStateFlow(StandMotionState.DISABLED)
     val state: StateFlow<StandMotionState> = _state.asStateFlow()
 
+    @Volatile
     private var enabled = false
+
+    @Volatile
+    private var screenTouching = false
+
     private var sensitivity = 1 // 0=低, 1=中, 2=高
 
     private var internalState = StandMotionState.DISABLED
     private var stillSinceMs = 0L
     private var cooldownUntilMs = 0L
 
-    // 静态重力基线（仅在静止或平滑时更新，避免戳动瞬间污染方向基线）
     private var hasGravity = false
     private var gx = 0f
     private var gy = 0f
@@ -64,6 +68,7 @@ class StandMotionDetector(
     companion object {
         private const val SETTLE_REQUIRED_MS = 2500L
         private const val COOLDOWN_MS = 1500L
+        private const val TOUCH_RELEASE_COOLDOWN_MS = 1200L
     }
 
     fun updateConfig(isEnabled: Boolean, sensitivityLevel: Int) {
@@ -77,13 +82,30 @@ class StandMotionDetector(
         }
     }
 
+    /**
+     * 屏幕触摸时立刻暂停戳动感应，松手后自动回稳恢复
+     */
+    fun onScreenTouchActive(touching: Boolean) {
+        screenTouching = touching
+        if (!enabled) return
+        val now = SystemClock.elapsedRealtime()
+        if (touching) {
+            stillSinceMs = 0L
+            setState(StandMotionState.TOUCH_PAUSED)
+        } else {
+            cooldownUntilMs = now + TOUCH_RELEASE_COOLDOWN_MS
+            stillSinceMs = 0L
+            setState(StandMotionState.COOLDOWN)
+        }
+    }
+
     private fun startListening() {
         hasGravity = false
         lastGyroMag = 0f
         lastAccelMag = 0f
         stillSinceMs = 0L
         cooldownUntilMs = 0L
-        setState(StandMotionState.SETTLING)
+        setState(if (screenTouching) StandMotionState.TOUCH_PAUSED else StandMotionState.SETTLING)
 
         gyroSensor?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
@@ -111,6 +133,10 @@ class StandMotionDetector(
 
     override fun onSensorChanged(event: SensorEvent) {
         if (!enabled) return
+        if (screenTouching) {
+            setState(StandMotionState.TOUCH_PAUSED)
+            return
+        }
         val now = SystemClock.elapsedRealtime()
 
         if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
@@ -133,18 +159,14 @@ class StandMotionDetector(
             return
         }
 
-        // 先用当前重力基线算出线性加速度（避免被戳动瞬间拉偏）
         val lx = x - gx
         val ly = y - gy
         val lz = z - gz
         lastAccelMag = sqrt(lx * lx + ly * ly + lz * lz)
 
-        // 重力基线向真实世界「向上」方向归一化
         val gNorm = sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(1f)
-        // 沿真实世界「向上」轴的有符号线性加速度：>0 表示从下往上戳，<0 表示从上往下戳
         val aUp = (lx * gx + ly * gy + lz * gz) / gNorm
 
-        // 只有在非剧烈冲击时缓慢更新重力基线，保持方向精准
         if (lastAccelMag < 1.2f) {
             val alpha = 0.90f
             gx = alpha * gx + (1f - alpha) * x
@@ -156,7 +178,6 @@ class StandMotionDetector(
         val quietAccel = 0.25f
         val isQuiet = lastGyroMag < quietGyro && lastAccelMag < quietAccel
 
-        // 垂直戳动阈值（按灵敏度：0=低, 1=中, 2=高）
         val verticalTrigger = when (sensitivity) {
             2 -> 0.55f
             1 -> 0.95f
@@ -164,6 +185,7 @@ class StandMotionDetector(
         }
 
         when (internalState) {
+            StandMotionState.TOUCH_PAUSED,
             StandMotionState.COOLDOWN -> {
                 if (now >= cooldownUntilMs) {
                     stillSinceMs = 0L

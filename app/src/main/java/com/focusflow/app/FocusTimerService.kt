@@ -141,6 +141,8 @@ class FocusTimerService : Service() {
 
     private var lastNotifTitle: String = ""
     private var lastNotifText: String = ""
+    private var lastRunningTaskId: String = ""
+    private var hasInitializedTick: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -242,7 +244,8 @@ class FocusTimerService : Service() {
                     }
 
                     val now = System.currentTimeMillis()
-                    evaluateTick(now)
+                    val runningId = evaluateTick(now)
+                    handleTaskTransitionVibration(runningId)
                 } catch (_: Exception) {
                 }
 
@@ -252,7 +255,33 @@ class FocusTimerService : Service() {
         }
     }
 
-    private fun evaluateTick(now: Long) {
+    private fun handleTaskTransitionVibration(currentRunningId: String) {
+        if (!hasInitializedTick) {
+            hasInitializedTick = true
+            lastRunningTaskId = currentRunningId
+            return
+        }
+        if (currentRunningId == lastRunningTaskId) return
+
+        val prevEnded = lastRunningTaskId.isNotEmpty()
+        val nextStarted = currentRunningId.isNotEmpty()
+        lastRunningTaskId = currentRunningId
+
+        if (prevEnded && nextStarted) {
+            VibrationHelper.triggerTaskEvent(applicationContext, isFinish = true)
+            val waitMs = VibrationHelper.estimateTotalDurationMs(applicationContext) + 450L
+            scope.launch {
+                delay(waitMs)
+                VibrationHelper.triggerTaskEvent(applicationContext, isFinish = false)
+            }
+        } else if (prevEnded) {
+            VibrationHelper.triggerTaskEvent(applicationContext, isFinish = true)
+        } else if (nextStarted) {
+            VibrationHelper.triggerTaskEvent(applicationContext, isFinish = false)
+        }
+    }
+
+    private fun evaluateTick(now: Long): String {
         if (manualMode) {
             if (!manualPaused) {
                 val leftMs = manualEndElapsed - SystemClock.elapsedRealtime()
@@ -282,7 +311,7 @@ class FocusTimerService : Service() {
                 )
                 val status = if (manualPaused) "已暂停 · ${formatSec(manualRemainSec)}" else "剩余 ${formatSec(manualRemainSec)}"
                 updateNotificationIfChanged(manualTitle, if (manualRange.isNotBlank()) "$manualRange · $status" else status)
-                return
+                return if (!manualPaused) manualId else ""
             }
         }
 
@@ -313,7 +342,7 @@ class FocusTimerService : Service() {
                 active.title,
                 "${active.timeRange} · 剩余 ${formatSec(remainSec)}"
             )
-            return
+            return active.id
         }
 
         // 当前时刻没有进行中的日程：自动查找下一个即将开始的日程并提前准备好
@@ -361,6 +390,7 @@ class FocusTimerService : Service() {
             )
             updateNotificationIfChanged("专注实时监听中", "当前无日程，谷歌日历新增后将自动执行")
         }
+        return ""
     }
 
     private fun formatSec(sec: Int): String {

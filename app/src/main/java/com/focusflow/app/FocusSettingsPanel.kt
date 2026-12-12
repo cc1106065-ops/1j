@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,7 +51,18 @@ fun loadFocusSettings(context: Context): FocusSettings {
         brightHighHour = p.getInt("set_bright_high_h", 8).coerceIn(0, 23),
         brightLowHour = p.getInt("set_bright_low_h", 21).coerceIn(0, 23),
         voiceEnabled = p.getBoolean("set_voice_on", false),
-        useChinaMirror = p.getBoolean("set_china_mirror", true)
+        useChinaMirror = p.getBoolean("set_china_mirror", true),
+        schedulePeekDurationSec = p.getInt("set_sched_peek_sec", 20),
+        showMotionStatusLight = p.getBoolean("set_show_light", true),
+        vibrateOnFinish = p.getBoolean("set_vib_finish", true),
+        vibrateOnStart = p.getBoolean("set_vib_start", true),
+        vibrateDurationMs = p.getInt("set_vib_dur", 220).coerceIn(50, 1000),
+        vibrateGapMs = p.getInt("set_vib_gap", 160).coerceIn(50, 1000),
+        vibrateCount = p.getInt("set_vib_count", 2).coerceIn(1, 6),
+        vibrateAmplitude = p.getInt("set_vib_amp", 85).coerceIn(20, 100),
+        tickSoundEnabled = p.getBoolean("set_tick_on", false),
+        tickSoundIndex = p.getInt("set_tick_idx", 0).coerceIn(0, ClockTickPreset.entries.lastIndex),
+        tickSoundVolume = p.getFloat("set_tick_vol", 0.55f).coerceIn(0.05f, 1.0f)
     )
 }
 
@@ -68,11 +80,23 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_bright_low_h", s.brightLowHour)
         .putBoolean("set_voice_on", s.voiceEnabled)
         .putBoolean("set_china_mirror", s.useChinaMirror)
+        .putInt("set_sched_peek_sec", s.schedulePeekDurationSec)
+        .putBoolean("set_show_light", s.showMotionStatusLight)
+        .putBoolean("set_vib_finish", s.vibrateOnFinish)
+        .putBoolean("set_vib_start", s.vibrateOnStart)
+        .putInt("set_vib_dur", s.vibrateDurationMs)
+        .putInt("set_vib_gap", s.vibrateGapMs)
+        .putInt("set_vib_count", s.vibrateCount)
+        .putInt("set_vib_amp", s.vibrateAmplitude)
+        .putBoolean("set_tick_on", s.tickSoundEnabled)
+        .putInt("set_tick_idx", s.tickSoundIndex)
+        .putFloat("set_tick_vol", s.tickSoundVolume)
         .apply()
 }
 
 private enum class SettingsTab(val label: String) {
     SOUND("20种声景"),
+    TICK_VIB("滴答与振动"),
     MOTION("轻碰与语音"),
     SYSTEM("亮度与更新")
 }
@@ -163,6 +187,11 @@ fun FocusSettingsPanel(
                     onChange = onChange,
                     onToggleSound = onToggleSound,
                     onSelectSoundAndPlay = onSelectSoundAndPlay
+                )
+                SettingsTab.TICK_VIB -> TickAndVibrationSection(
+                    context = context,
+                    settings = settings,
+                    onChange = onChange
                 )
                 SettingsTab.MOTION -> MotionAndVoiceSection(
                     settings = settings,
@@ -338,7 +367,7 @@ private fun MotionAndVoiceSection(
             )
         }
         Text(
-            text = "支持口令：「播放」「暂停」「下一个」「阿尔法波」「棕噪音」「白噪音」「伽马波」「切换背景」「下一套界面」「看日程」「提亮」「同步日历」",
+            text = "已扩充海量自然同义口令：说「今日日程/日程/任务/今日所有任务/安排/计划」看日程；说「下一页/换规格/下一个规格/换菜单/换样式/下一套」切界面；说「打开滴答/关闭滴答/换滴答」控钟表声；说「记分板/深度工作」「播放/暂停/下一个」「阿尔法波/暗噪音/伽马波」「纯黑/亮一点/同步」均可触发！",
             fontSize = 11.sp,
             color = PanelSub
         )
@@ -348,6 +377,7 @@ private fun MotionAndVoiceSection(
         StandMotionState.ARMED -> Color(0xFF1B8A4B)
         StandMotionState.SETTLING -> Color(0xFFE68A00)
         StandMotionState.COOLDOWN -> PanelAccent
+        StandMotionState.TOUCH_PAUSED -> Color(0xFFE53935)
         StandMotionState.DISABLED -> Color(0xFF9E9EA8)
     }
 
@@ -367,7 +397,7 @@ private fun MotionAndVoiceSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("支架轻碰感应（陀螺仪防抖）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
-                Text("放上软支架静止 2.5 秒后就绪，触发后自动回稳防连触", fontSize = 11.sp, color = PanelSub)
+                Text("放上软支架静止 2.5 秒后就绪，触摸屏幕时自动暂停防误触", fontSize = 11.sp, color = PanelSub)
             }
             Switch(
                 checked = settings.motionEnabled,
@@ -403,13 +433,71 @@ private fun MotionAndVoiceSection(
                 }
             }
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("右上角显示感应状态灯", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("绿=就绪 / 黄=回稳 / 紫=冷却 / 红=触屏暂停", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.showMotionStatusLight,
+                onCheckedChange = { onChange(settings.copy(showMotionStatusLight = it)) }
+            )
+        }
+    }
+
+    // 今日日程预览停留时长设置
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("今日日程预览显示时长", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+        Text("触发「查看今日全部日程」后的自动关闭时间，选「不自动关闭」则常驻", fontSize = 11.sp, color = PanelSub)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val options = listOf(
+                10 to "10秒",
+                20 to "20秒",
+                30 to "30秒",
+                40 to "40秒",
+                60 to "1分钟",
+                300 to "5分钟",
+                600 to "10分钟",
+                0 to "不自动关闭"
+            )
+            options.forEach { (sec, label) ->
+                val active = settings.schedulePeekDurationSec == sec
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) PanelInk else Color.White)
+                        .border(1.dp, if (active) PanelInk else Color(0xFFDDDDDF), RoundedCornerShape(50))
+                        .clickable { onChange(settings.copy(schedulePeekDurationSec = sec)) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(label, fontSize = 11.sp, color = if (active) Color.White else PanelInk)
+                }
+            }
+        }
     }
 
     var editingDir by remember { mutableStateOf(PokeDirection.UP) }
     val upTitle = TouchAction.entries[settings.pokeUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
     val downTitle = TouchAction.entries[settings.pokeDownActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
 
-    Text("选择方向并单独设置触发动作（12 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+    Text("选择方向并单独设置触发动作（13 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -583,19 +671,6 @@ private fun SystemUpdateSection(
         Text(brightDesc, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PanelAccent)
     }
 
-    // 日历同步频率说明
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(PanelCard)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Text("谷歌日历高频自动同步", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
-        Text("已开启极速模式：每 2 秒刷新本地日历库，每 10 秒主动触发一次谷歌云端同步", fontSize = 11.sp, color = PanelSub)
-    }
-
     // APP 内在线自动更新卡片
     Column(
         modifier = Modifier
@@ -707,5 +782,267 @@ private fun SystemUpdateSection(
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun TickAndVibrationSection(
+    context: Context,
+    settings: FocusSettings,
+    onChange: (FocusSettings) -> Unit
+) {
+    // 一、自定义振动提醒卡片
+    val cycleMs = (settings.vibrateDurationMs + settings.vibrateGapMs).coerceAtLeast(100)
+    val freqHz = 1000f / cycleMs.toFloat()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("任务节点振动提醒（全参数自定义）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text(
+                    text = "当前：${settings.vibrateDurationMs}ms × ${settings.vibrateCount}次 · 频率 %.1f次/秒 · 强度${settings.vibrateAmplitude}%%".format(freqHz),
+                    fontSize = 11.sp,
+                    color = PanelAccent,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(PanelInk)
+                    .clickable {
+                        VibrationHelper.vibrateCustom(
+                            context = context,
+                            durationMs = settings.vibrateDurationMs,
+                            gapMs = settings.vibrateGapMs,
+                            count = settings.vibrateCount,
+                            amplitudePercent = settings.vibrateAmplitude
+                        )
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text("试震一下", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("倒计时 / 任务结束时振动", fontSize = 12.sp, color = PanelInk, fontWeight = FontWeight.Medium)
+            Switch(
+                checked = settings.vibrateOnFinish,
+                onCheckedChange = { onChange(settings.copy(vibrateOnFinish = it)) }
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("下一个任务开始时振动", fontSize = 12.sp, color = PanelInk, fontWeight = FontWeight.Medium)
+            Switch(
+                checked = settings.vibrateOnStart,
+                onCheckedChange = { onChange(settings.copy(vibrateOnStart = it)) }
+            )
+        }
+
+        // 快捷手势预设
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            data class VibPreset(val name: String, val dur: Int, val gap: Int, val cnt: Int, val amp: Int)
+            val presets = listOf(
+                VibPreset("轻柔单震", 120, 120, 1, 50),
+                VibPreset("清晰双震", 220, 160, 2, 85),
+                VibPreset("高频三连震", 110, 90, 3, 95),
+                VibPreset("强力长震", 600, 250, 2, 100)
+            )
+            presets.forEach { p ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White)
+                        .border(1.dp, Color(0xFFDDDDDF), RoundedCornerShape(50))
+                        .clickable {
+                            onChange(
+                                settings.copy(
+                                    vibrateDurationMs = p.dur,
+                                    vibrateGapMs = p.gap,
+                                    vibrateCount = p.cnt,
+                                    vibrateAmplitude = p.amp
+                                )
+                            )
+                            VibrationHelper.vibrateCustom(context, p.dur, p.gap, p.cnt, p.amp)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(p.name, fontSize = 11.sp, color = PanelInk)
+                }
+            }
+        }
+
+        // 1. 单次振动时长
+        VibSliderRow(
+            label = "振动时长",
+            valueText = "${settings.vibrateDurationMs}ms",
+            value = settings.vibrateDurationMs.toFloat(),
+            range = 50f..1000f
+        ) { v ->
+            onChange(settings.copy(vibrateDurationMs = (v / 10f).roundToInt() * 10))
+        }
+
+        // 2. 振动间隔（决定频率快慢）
+        VibSliderRow(
+            label = "振动间隔",
+            valueText = "${settings.vibrateGapMs}ms",
+            value = settings.vibrateGapMs.toFloat(),
+            range = 50f..1000f
+        ) { v ->
+            onChange(settings.copy(vibrateGapMs = (v / 10f).roundToInt() * 10))
+        }
+
+        // 3. 振动次数
+        VibSliderRow(
+            label = "振动次数",
+            valueText = "${settings.vibrateCount} 次",
+            value = settings.vibrateCount.toFloat(),
+            range = 1f..6f
+        ) { v ->
+            onChange(settings.copy(vibrateCount = v.roundToInt().coerceIn(1, 6)))
+        }
+
+        // 4. 振动强度（振幅）
+        VibSliderRow(
+            label = "振动强度",
+            valueText = "${settings.vibrateAmplitude}%",
+            value = settings.vibrateAmplitude.toFloat(),
+            range = 20f..100f
+        ) { v ->
+            onChange(settings.copy(vibrateAmplitude = v.roundToInt().coerceIn(20, 100)))
+        }
+    }
+
+    // 二、钟表“滴答”声卡片（8 种音色，可与白噪音同时叠加）
+    val currentTick = ClockTickPreset.entries[settings.tickSoundIndex.coerceIn(0, ClockTickPreset.entries.lastIndex)]
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("钟表滴答声（8 种秒针音色）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("当前：${currentTick.displayName} · 可与学习声景同时叠加", fontSize = 11.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.tickSoundEnabled,
+                onCheckedChange = { on ->
+                    onChange(settings.copy(tickSoundEnabled = on))
+                }
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("滴答音量 ${(settings.tickSoundVolume * 100).roundToInt()}%", fontSize = 11.sp, color = PanelSub, modifier = Modifier.width(74.dp))
+            Slider(
+                value = settings.tickSoundVolume,
+                onValueChange = { v ->
+                    val c = v.coerceIn(0.05f, 1.0f)
+                    ClockTickEngine.setVolume(c)
+                    onChange(settings.copy(tickSoundVolume = c))
+                },
+                valueRange = 0.05f..1.0f,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+
+    ClockTickPreset.entries.forEachIndexed { idx, preset ->
+        val selected = idx == settings.tickSoundIndex
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (selected) Color(0xFFF1EEFF) else PanelCard)
+                .border(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) PanelAccent else Color(0xFFE8E8EE),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .clickable {
+                    onChange(settings.copy(tickSoundIndex = idx, tickSoundEnabled = true))
+                    ClockTickEngine.selectPreset(preset)
+                    ClockTickEngine.previewOnce(preset)
+                }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("${idx + 1}. ${preset.displayName}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text(preset.desc, fontSize = 11.sp, color = PanelSub)
+            }
+            if (selected) {
+                Text(
+                    text = if (settings.tickSoundEnabled) "滴答中" else "已选",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PanelAccent
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VibSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(label, fontSize = 11.sp, color = PanelInk, fontWeight = FontWeight.Medium, modifier = Modifier.width(54.dp))
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.weight(1f)
+        )
+        Text(valueText, fontSize = 11.sp, color = PanelAccent, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
     }
 }
