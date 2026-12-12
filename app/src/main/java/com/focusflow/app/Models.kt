@@ -89,8 +89,8 @@ data class FocusSettings(
     val lightSensorNightEnabled: Boolean = true, // 晚上 21:00-23:00 光线传感器监测：关灯才降到最低亮度，开灯保持不变
     val lightSensorEndHour: Int = 23, // 光线监测结束时间（默认 23:00 之后统一最低护眼亮度）
     val darkAutoSleepWaveEnabled: Boolean = true, // 晚上关灯自动播放德尔塔助眠波(2.5Hz)，开灯自动切回之前选的波
-    val idleMicroStyleIndex: Int = 0 // 空档喝水/微行动界面皮肤（0..9 共10套，默认 0=极简纯白）
-    val rootChargeLimit90Enabled: Boolean = true // Root 90% 充电保护（充到 90% 暂停充电防鼓包）
+    val idleMicroStyleIndex: Int = 0, // 空档喝水/微行动界面皮肤（0..9 共10套，默认 0=极简纯白）
+    val rootChargeLimit90Enabled: Boolean = true, // Root 90% 充电保护（充到 90% 暂停充电防鼓包）
     val voiceEnabled: Boolean = false, // 语音控制开关
     val useChinaMirror: Boolean = true,
     val autoCheckUpdateEnabled: Boolean = true, // 每 10 秒自动检测新版本并自动下载安装
