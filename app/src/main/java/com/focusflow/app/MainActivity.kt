@@ -83,10 +83,12 @@ private val CardBg = Color(0xFFF7F7FA)
 class MainActivity : ComponentActivity() {
 
     var onTouchActivityState: ((Boolean) -> Unit)? = null
+    var onTouchMoveHeartbeat: (() -> Unit)? = null
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> onTouchActivityState?.invoke(true)
+            MotionEvent.ACTION_MOVE -> onTouchMoveHeartbeat?.invoke()
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onTouchActivityState?.invoke(false)
         }
         return super.dispatchTouchEvent(ev)
@@ -613,8 +615,12 @@ fun FocusFlowApp() {
         act?.onTouchActivityState = { touching ->
             motionDetector.onScreenTouchActive(touching)
         }
+        act?.onTouchMoveHeartbeat = {
+            motionDetector.onScreenTouchMove()
+        }
         onDispose {
             act?.onTouchActivityState = null
+            act?.onTouchMoveHeartbeat = null
             motionDetector.stopListening()
         }
     }

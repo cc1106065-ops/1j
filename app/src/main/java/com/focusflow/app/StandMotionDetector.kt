@@ -26,12 +26,30 @@ enum class StandMotionState(val label: String) {
 }
 
 /**
- * 专为支架横屏/竖屏设计的【上下方向识别 + 触屏自动暂停 + 防回弹抖动】传感器监测器：
- * - 手指触摸屏幕期间自动暂停检测（红灯），松手后进入 1.2 秒冷却 + 2.5 秒静止回稳才恢复绿灯就绪，彻底杜绝点屏幕误触！
- * - 自动通过静态重力向量确定真实世界的「向上」单位方向 u = g / |g|（无论刘海在左、在右还是竖屏均自动适配）。
- * - 就绪后瞬间捕获第一波垂直线性加速度投影 aUp = a_linear · u：
- *     aUp > +阈值 -> 从下往上戳 (PokeDirection.UP)
- *     aUp < -阈值 -> 从上往下戳 (PokeDirection.DOWN)
+ * 全局防自振屏蔽守卫：手机自身马达振动提醒时自动屏蔽支架轻碰感应，防止自己震自己误触发。
+ */
+object StandMotionGuard {
+    @Volatile
+    private var suppressUntilElapsedMs: Long = 0L
+
+    fun suppressFor(durationMs: Long) {
+        val target = SystemClock.elapsedRealtime() + durationMs.coerceAtLeast(300L)
+        if (target > suppressUntilElapsedMs) {
+            suppressUntilElapsedMs = target
+        }
+    }
+
+    fun isSuppressed(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        return nowElapsedMs < suppressUntilElapsedMs
+    }
+}
+
+/**
+ * 专为软支架横屏/竖屏设计的【上下方向识别 + 触屏自动暂停 + 防回弹/防卡死】传感器监测器：
+ * 1. 修复重力基线锁死 Bug：无论调整支架角度还是触屏移动，重力向量都会平滑收敛到新姿态，绝不卡死在黄灯。
+ * 2. 修复老旧手机陀螺仪零漂 Bug：使用陀螺仪变化量 + 平滑运动能量 EMA 判定静止，避免单帧毛刺打断回稳计时。
+ * 3. 修复触屏红灯卡死 Bug：弹窗或系统手势吞掉 ACTION_UP 时，超过 2.5 秒无新触控自动释放回稳。
+ * 4. 屏蔽手机自身马达振动：任务结束/开始提醒振动期间自动静默冷却，绝不误触发。
  */
 class StandMotionDetector(
     context: Context,
@@ -51,24 +69,37 @@ class StandMotionDetector(
     @Volatile
     private var screenTouching = false
 
+    @Volatile
+    private var lastTouchActivityMs = 0L
+
     private var sensitivity = 1 // 0=低, 1=中, 2=高
 
     private var internalState = StandMotionState.DISABLED
     private var stillSinceMs = 0L
     private var cooldownUntilMs = 0L
 
+    // 重力基线（持续低通跟踪，绝不因角度改变而锁死）
     private var hasGravity = false
     private var gx = 0f
     private var gy = 0f
     private var gz = 0f
 
-    private var lastGyroMag = 0f
-    private var lastAccelMag = 0f
+    // 陀螺仪零漂基线（自动校准老机型静态零偏）
+    private var hasGyroBase = false
+    private var bgx = 0f
+    private var bgy = 0f
+    private var bgz = 0f
+    private var gyroDeltaMag = 0f
+
+    // 平滑运动能量（抗单帧传感器毛刺）
+    private var accelMotionEma = 0f
+    private var gyroMotionEma = 0f
 
     companion object {
-        private const val SETTLE_REQUIRED_MS = 2500L
-        private const val COOLDOWN_MS = 1500L
-        private const val TOUCH_RELEASE_COOLDOWN_MS = 1200L
+        private const val SETTLE_REQUIRED_MS = 2000L
+        private const val COOLDOWN_MS = 1400L
+        private const val TOUCH_RELEASE_COOLDOWN_MS = 900L
+        private const val TOUCH_STUCK_TIMEOUT_MS = 2500L
     }
 
     fun updateConfig(isEnabled: Boolean, sensitivityLevel: Int) {
@@ -83,26 +114,39 @@ class StandMotionDetector(
     }
 
     /**
-     * 屏幕触摸时立刻暂停戳动感应，松手后自动回稳恢复
+     * 屏幕触摸时立刻暂停戳动感应，松手后自动冷却回稳恢复
      */
     fun onScreenTouchActive(touching: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        lastTouchActivityMs = now
         screenTouching = touching
         if (!enabled) return
-        val now = SystemClock.elapsedRealtime()
         if (touching) {
             stillSinceMs = 0L
             setState(StandMotionState.TOUCH_PAUSED)
         } else {
             cooldownUntilMs = now + TOUCH_RELEASE_COOLDOWN_MS
             stillSinceMs = 0L
+            // 松手后重置重力基线收敛速度，适应可能被微调过的支架角度
             setState(StandMotionState.COOLDOWN)
+        }
+    }
+
+    /**
+     * 触摸滑动过程中续期心跳，防止长按/滑动被超时误释放
+     */
+    fun onScreenTouchMove() {
+        if (screenTouching) {
+            lastTouchActivityMs = SystemClock.elapsedRealtime()
         }
     }
 
     private fun startListening() {
         hasGravity = false
-        lastGyroMag = 0f
-        lastAccelMag = 0f
+        hasGyroBase = false
+        gyroDeltaMag = 0f
+        accelMotionEma = 0f
+        gyroMotionEma = 0f
         stillSinceMs = 0L
         cooldownUntilMs = 0L
         setState(if (screenTouching) StandMotionState.TOUCH_PAUSED else StandMotionState.SETTLING)
@@ -133,17 +177,31 @@ class StandMotionDetector(
 
     override fun onSensorChanged(event: SensorEvent) {
         if (!enabled) return
-        if (screenTouching) {
-            setState(StandMotionState.TOUCH_PAUSED)
-            return
-        }
         val now = SystemClock.elapsedRealtime()
 
+        // 1. 陀螺仪采样（自动消除老机型静态零漂）
         if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
             val x = event.values[0]
             val y = event.values[1]
             val z = event.values[2]
-            lastGyroMag = sqrt(x * x + y * y + z * z)
+            if (!hasGyroBase) {
+                bgx = x; bgy = y; bgz = z
+                hasGyroBase = true
+                gyroDeltaMag = 0f
+                return
+            }
+            val dx = x - bgx
+            val dy = y - bgy
+            val dz = z - bgz
+            gyroDeltaMag = sqrt(dx * dx + dy * dy + dz * dz)
+            gyroMotionEma = 0.78f * gyroMotionEma + 0.22f * gyroDeltaMag
+            // 静态时缓慢跟踪零漂基线
+            if (gyroDeltaMag < 0.25f) {
+                val a = 0.96f
+                bgx = a * bgx + (1f - a) * x
+                bgy = a * bgy + (1f - a) * y
+                bgz = a * bgz + (1f - a) * z
+            }
             return
         }
 
@@ -159,29 +217,55 @@ class StandMotionDetector(
             return
         }
 
+        // 先基于当前重力基线计算瞬时线性加速度和垂直向上投影
         val lx = x - gx
         val ly = y - gy
         val lz = z - gz
-        lastAccelMag = sqrt(lx * lx + ly * ly + lz * lz)
+        val accelMag = sqrt(lx * lx + ly * ly + lz * lz)
 
         val gNorm = sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(1f)
         val aUp = (lx * gx + ly * gy + lz * gz) / gNorm
 
-        if (lastAccelMag < 1.2f) {
-            val alpha = 0.90f
-            gx = alpha * gx + (1f - alpha) * x
-            gy = alpha * gy + (1f - alpha) * y
-            gz = alpha * gz + (1f - alpha) * z
+        // 始终更新重力基线（非 ARMED 状态或触屏时更快收敛到新支架角度，彻底防止卡死黄灯！）
+        val alpha = when {
+            screenTouching -> 0.72f
+            internalState == StandMotionState.ARMED -> 0.94f
+            else -> 0.84f
+        }
+        gx = alpha * gx + (1f - alpha) * x
+        gy = alpha * gy + (1f - alpha) * y
+        gz = alpha * gz + (1f - alpha) * z
+
+        accelMotionEma = 0.75f * accelMotionEma + 0.25f * accelMag
+
+        // 触屏超时保护：如果弹窗/系统手势吞掉了 ACTION_UP，2.5 秒无新触控自动退出红灯
+        if (screenTouching) {
+            if (now - lastTouchActivityMs > TOUCH_STUCK_TIMEOUT_MS) {
+                screenTouching = false
+                cooldownUntilMs = now + TOUCH_RELEASE_COOLDOWN_MS
+                stillSinceMs = 0L
+                setState(StandMotionState.COOLDOWN)
+            } else {
+                setState(StandMotionState.TOUCH_PAUSED)
+                return
+            }
         }
 
-        val quietGyro = 0.09f
-        val quietAccel = 0.25f
-        val isQuiet = lastGyroMag < quietGyro && lastAccelMag < quietAccel
+        // 手机自身马达振动期间自动冷却屏蔽，防止自己震自己误触发
+        if (StandMotionGuard.isSuppressed(now)) {
+            stillSinceMs = 0L
+            cooldownUntilMs = maxOf(cooldownUntilMs, now + 600L)
+            setState(StandMotionState.COOLDOWN)
+            return
+        }
+
+        // 静止判定（基于平滑 EMA 能量，抗单帧毛刺且兼容老旧传感器）
+        val isQuiet = accelMotionEma < 0.36f && gyroMotionEma < 0.20f
 
         val verticalTrigger = when (sensitivity) {
-            2 -> 0.55f
-            1 -> 0.95f
-            else -> 1.55f
+            2 -> 0.62f // 高灵敏（轻点）
+            1 -> 1.05f // 中灵敏（推荐）
+            else -> 1.65f // 低灵敏（防误触）
         }
 
         when (internalState) {
@@ -208,6 +292,7 @@ class StandMotionDetector(
                     val dir = if (aUp > 0f) PokeDirection.UP else PokeDirection.DOWN
                     cooldownUntilMs = now + COOLDOWN_MS
                     stillSinceMs = 0L
+                    accelMotionEma = 1.5f
                     setState(StandMotionState.COOLDOWN)
                     onTriggered(dir)
                 }

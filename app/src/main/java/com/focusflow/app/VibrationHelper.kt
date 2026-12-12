@@ -48,6 +48,10 @@ object VibrationHelper {
         val safeCount = count.coerceIn(1, 6)
         val safeAmp = ((amplitudePercent.coerceIn(20, 100) / 100f) * 255f).toInt().coerceIn(20, 255)
 
+        // 通知支架防抖守卫：手机自身马达振动期间屏蔽轻碰感应，防止自振误触
+        val totalMs = safeCount * safeDur + (safeCount - 1).coerceAtLeast(0) * safeGap
+        StandMotionGuard.suppressFor(totalMs + 500L)
+
         // 构造波形：[初始延迟 0, 震, 停, 震, 停, ...]
         val timings = LongArray(safeCount * 2)
         val amplitudes = IntArray(safeCount * 2)
