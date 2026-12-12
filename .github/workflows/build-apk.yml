@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,8 +29,34 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Upload APK
+      - name: Prepare Release Assets & version.json
+        run: |
+          VER_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+')
+          VER_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          cp app/build/outputs/apk/debug/app-debug.apk FocusFlow.apk
+          cat <<EOF > version.json
+          {
+            "versionCode": ${VER_CODE},
+            "versionName": "${VER_NAME}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/latest/download/FocusFlow.apk",
+            "notes": "FocusFlow v${VER_NAME} (Build ${VER_CODE})"
+          }
+          EOF
+          cat version.json
+
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: FocusFlow-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: FocusFlow.apk
+
+      - name: Publish Latest Release for In-App OTA
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: FocusFlow Latest
+          body: "自动构建最新版本，支持 APP 内一键在线更新。"
+          make_latest: true
+          files: |
+            FocusFlow.apk
+            version.json

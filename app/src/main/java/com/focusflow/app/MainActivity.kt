@@ -62,6 +62,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -147,6 +151,19 @@ class MainActivity : ComponentActivity() {
             FocusTimerService.startAutoPilot(this)
         }
     }
+
+    fun setWindowBrightness(brightness: Float) {
+        val lp = window.attributes
+        if (lp.screenBrightness != brightness) {
+            lp.screenBrightness = brightness
+            window.attributes = lp
+        }
+    }
+
+    override fun onDestroy() {
+        FocusSoundEngine.stop()
+        super.onDestroy()
+    }
 }
 
 private fun loadElementCfg(p: android.content.SharedPreferences, prefix: String): ElementStyleConfig {
@@ -226,7 +243,15 @@ fun FocusFlowApp() {
     var selectedTab by remember { mutableIntStateOf(2) }
     var dockVisible by remember { mutableStateOf(true) }
     var showEditPanel by remember { mutableStateOf(false) }
+    var showSettingsPanel by remember { mutableStateOf(false) }
     var customConfig by remember { mutableStateOf(loadCustomConfig(context)) }
+    var focusSettings by remember { mutableStateOf(loadFocusSettings(context)) }
+    var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
+    var styleNextTrigger by remember { mutableIntStateOf(0) }
+    var peekBrightUntilMs by remember { mutableLongStateOf(0L) }
+
+    val isSoundPlaying by FocusSoundEngine.isPlaying.collectAsState()
 
     val timerState by TimerRepository.state.collectAsState()
     val calendarEvents by TimerRepository.events.collectAsState()
@@ -274,6 +299,132 @@ fun FocusFlowApp() {
     val updateConfig: (FocusCustomConfig) -> Unit = { next ->
         customConfig = next
         saveCustomConfig(context, next)
+    }
+
+    val updateSettings: (FocusSettings) -> Unit = { next ->
+        focusSettings = next
+        saveFocusSettings(context, next)
+    }
+
+    // 同步音量与默认预设到声音引擎
+    LaunchedEffect(Unit) {
+        FocusSoundEngine.setVolume(focusSettings.soundVolume)
+        val p = FocusSoundPreset.entries[focusSettings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
+        FocusSoundEngine.selectPreset(p, autoPlay = false)
+    }
+
+    // 启动后 3 秒静默检查一次 OTA 更新
+    LaunchedEffect(Unit) {
+        delay(3000L)
+        val res = AppUpdater.checkLatest(focusSettings.useChinaMirror)
+        res.onSuccess { info ->
+            latestRelease = info
+            if (info.versionCode > BuildConfig.VERSION_CODE) {
+                toastMessage = "发现新版本 v${info.versionName}，点设置可一键更新"
+            }
+        }
+    }
+
+    // 顶部提示气泡 2 秒后自动淡出
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            delay(2000L)
+            toastMessage = null
+        }
+    }
+
+    // 定时亮度控制：晚 21:00 自动最低(1%)，早 08:00 自动最高(100%)，支持夜间轻碰提亮 8 秒
+    LaunchedEffect(focusSettings.autoBrightnessEnabled, peekBrightUntilMs) {
+        val act = context as? MainActivity ?: return@LaunchedEffect
+        while (true) {
+            val now = System.currentTimeMillis()
+            if (now < peekBrightUntilMs) {
+                act.setWindowBrightness(0.80f)
+                delay((peekBrightUntilMs - now).coerceAtLeast(200L))
+                continue
+            }
+            if (!focusSettings.autoBrightnessEnabled) {
+                act.setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+            } else {
+                val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val target = if (h >= 21 || h < 8) 0.01f else 1.0f
+                act.setWindowBrightness(target)
+            }
+            delay(30_000L)
+        }
+    }
+
+    // 支架轻碰动作回调（保持最新状态引用，避免重启传感器）
+    val onStandTriggeredState = rememberUpdatedState {
+        val action = TouchAction.entries[focusSettings.touchActionIndex.coerceIn(0, TouchAction.entries.lastIndex)]
+        when (action) {
+            TouchAction.TOGGLE_SOUND -> {
+                val p = FocusSoundPreset.entries[focusSettings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
+                val playing = FocusSoundEngine.toggle(p)
+                toastMessage = if (playing) "已开启 · ${p.displayName}" else "已停止 · ${p.displayName}"
+            }
+            TouchAction.NEXT_SOUND -> {
+                val nextIdx = (focusSettings.soundPresetIndex + 1) % FocusSoundPreset.entries.size
+                val p = FocusSoundPreset.entries[nextIdx]
+                updateSettings(focusSettings.copy(soundPresetIndex = nextIdx))
+                FocusSoundEngine.start(p)
+                toastMessage = "已切换 · ${p.displayName}"
+            }
+            TouchAction.TOGGLE_ALPHA -> {
+                val alphaIdx = FocusSoundPreset.ALPHA_10HZ.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = alphaIdx))
+                val playing = FocusSoundEngine.toggle(FocusSoundPreset.ALPHA_10HZ)
+                toastMessage = if (playing) "已开启 · 阿尔法波 (10Hz)" else "已停止 · 阿尔法波"
+            }
+            TouchAction.TOGGLE_BROWN -> {
+                val brownIdx = FocusSoundPreset.BROWN_NOISE.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = brownIdx))
+                val playing = FocusSoundEngine.toggle(FocusSoundPreset.BROWN_NOISE)
+                toastMessage = if (playing) "已开启 · 棕噪音（暗噪音）" else "已停止 · 棕噪音"
+            }
+            TouchAction.TOGGLE_NIGHT_BG -> {
+                val nextBg = if (customConfig.bgColorIndex == 1) 0 else 1
+                updateConfig(customConfig.copy(bgColorIndex = nextBg))
+                toastMessage = if (nextBg == 1) "已切至纯黑夜间背景" else "已恢复默认浅色背景"
+            }
+            TouchAction.NEXT_STYLE -> {
+                selectedTab = 2
+                styleNextTrigger += 1
+                toastMessage = "已切换下一套界面规格"
+            }
+            TouchAction.PEEK_BRIGHTNESS -> {
+                peekBrightUntilMs = System.currentTimeMillis() + 8000L
+                toastMessage = "已临时提亮 8 秒"
+            }
+            TouchAction.SYNC_CALENDAR -> {
+                FocusTimerService.requestRefresh(context)
+                toastMessage = "正在强制同步谷歌日历…"
+            }
+            TouchAction.TOGGLE_DOCK -> {
+                dockVisible = !dockVisible
+                toastMessage = if (dockVisible) "已显示底部栏" else "已隐藏底部栏"
+            }
+            TouchAction.PLAY_CHIME -> {
+                FocusSoundEngine.playSoftChime()
+                toastMessage = "专注提示音"
+            }
+        }
+    }
+
+    val motionDetector = remember {
+        StandMotionDetector(context) {
+            onStandTriggeredState.value.invoke()
+        }
+    }
+    val motionState by motionDetector.state.collectAsState()
+
+    LaunchedEffect(focusSettings.motionEnabled, focusSettings.motionSensitivity) {
+        motionDetector.updateConfig(focusSettings.motionEnabled, focusSettings.motionSensitivity)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            motionDetector.stopListening()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -327,7 +478,8 @@ fun FocusFlowApp() {
                 timerState = timerState,
                 customConfig = customConfig,
                 isLandscape = isLandscape,
-                dockVisible = dockVisible && !showEditPanel,
+                dockVisible = dockVisible && !showEditPanel && !showSettingsPanel,
+                styleNextTrigger = styleNextTrigger,
                 onStartTaskEarly = { task ->
                     FocusTimerService.startManualFocus(
                         context = context,
@@ -361,9 +513,65 @@ fun FocusFlowApp() {
             )
         }
 
-        // 底部 Dock 栏（含 待办 / 日历 / 专注 / 编辑 + 一键隐藏）
+        // 顶部居中触发反馈气泡
         AnimatedVisibility(
-            visible = dockVisible && !showEditPanel,
+            visible = toastMessage != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .shadow(8.dp, RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xDE141414))
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = toastMessage ?: "",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White
+                )
+            }
+        }
+
+        // 设置面板（专注声音 / 轻碰感应 / 亮度与更新）
+        AnimatedVisibility(
+            visible = showSettingsPanel,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            FocusSettingsPanel(
+                context = context,
+                settings = focusSettings,
+                isLandscape = isLandscape,
+                isSoundPlaying = isSoundPlaying,
+                motionState = motionState,
+                latestRelease = latestRelease,
+                onReleaseFound = { latestRelease = it },
+                onChange = updateSettings,
+                onToggleSound = {
+                    val p = FocusSoundPreset.entries[focusSettings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
+                    FocusSoundEngine.toggle(p)
+                },
+                onSelectSoundAndPlay = { idx ->
+                    updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                    FocusSoundEngine.start(FocusSoundPreset.entries[idx])
+                },
+                onClose = { showSettingsPanel = false }
+            )
+        }
+
+        // 底部 Dock 栏（含 待办 / 日历 / 专注 / 编辑 / 设置 + 一键隐藏）
+        val hasNewUpdate = latestRelease != null && (latestRelease?.versionCode ?: 0) > BuildConfig.VERSION_CODE
+        AnimatedVisibility(
+            visible = dockVisible && !showEditPanel && !showSettingsPanel,
             enter = fadeIn() + slideInVertically { it },
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier
@@ -372,19 +580,25 @@ fun FocusFlowApp() {
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 BottomCapsuleBar(
                     selectedTab = selectedTab,
+                    hasUpdateBadge = hasNewUpdate,
                     onSelect = { selectedTab = it },
                     onEditClick = {
                         selectedTab = 2
+                        showSettingsPanel = false
                         showEditPanel = true
+                    },
+                    onSettingsClick = {
+                        showEditPanel = false
+                        showSettingsPanel = true
                     }
                 )
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(44.dp)
                         .shadow(8.dp, CircleShape, ambientColor = Color(0x1A000000))
                         .clip(CircleShape)
                         .background(BgWhite)
@@ -398,7 +612,7 @@ fun FocusFlowApp() {
 
         // Dock 栏隐藏后，右下角保留极简呼出按钮
         AnimatedVisibility(
-            visible = !dockVisible && !showEditPanel,
+            visible = !dockVisible && !showEditPanel && !showSettingsPanel,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -716,6 +930,7 @@ fun FocusScreen(
     customConfig: FocusCustomConfig,
     isLandscape: Boolean,
     dockVisible: Boolean,
+    styleNextTrigger: Int = 0,
     onStartTaskEarly: (QueuedTask) -> Unit,
     onReturnAuto: () -> Unit
 ) {
@@ -737,6 +952,13 @@ fun FocusScreen(
         showStyleBadge = true
         delay(2000L)
         showStyleBadge = false
+    }
+
+    LaunchedEffect(styleNextTrigger) {
+        if (styleNextTrigger > 0) {
+            val nextPage = (stylePagerState.currentPage + 1) % FocusStyleList.size
+            stylePagerState.animateScrollToPage(nextPage)
+        }
     }
 
     val queue = timerState.queue
@@ -1158,8 +1380,10 @@ fun TodoScreen(
 @Composable
 fun BottomCapsuleBar(
     selectedTab: Int,
+    hasUpdateBadge: Boolean = false,
     onSelect: (Int) -> Unit,
     onEditClick: () -> Unit,
+    onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -1167,8 +1391,8 @@ fun BottomCapsuleBar(
             .shadow(10.dp, RoundedCornerShape(50), ambientColor = Color(0x1A000000))
             .clip(RoundedCornerShape(50))
             .background(BgWhite)
-            .padding(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TabPill(selected = selectedTab == 0, onClick = { onSelect(0) }) {
@@ -1183,6 +1407,19 @@ fun BottomCapsuleBar(
         TabPill(selected = false, onClick = onEditClick) {
             EditSlidersIcon()
         }
+        TabPill(selected = false, onClick = onSettingsClick) {
+            Box(contentAlignment = Alignment.TopEnd) {
+                SettingsGearIcon()
+                if (hasUpdateBadge) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFE53935))
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1194,14 +1431,36 @@ private fun TabPill(
 ) {
     Box(
         modifier = Modifier
-            .width(64.dp)
-            .height(46.dp)
+            .width(54.dp)
+            .height(44.dp)
             .clip(RoundedCornerShape(50))
             .background(if (selected) PillSelected else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         content()
+    }
+}
+
+@Composable
+private fun SettingsGearIcon() {
+    val c = Color(0xFF5A5A60)
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val outerR = size.minDimension * 0.44f
+        val innerR = size.minDimension * 0.30f
+        val stroke = 2.dp.toPx()
+        drawCircle(c, radius = innerR, center = Offset(cx, cy), style = Stroke(width = stroke))
+        drawCircle(c, radius = 2.2.dp.toPx(), center = Offset(cx, cy))
+        for (i in 0 until 8) {
+            val angle = i * (PI / 4.0)
+            val x1 = cx + (innerR * 0.95f * cos(angle)).toFloat()
+            val y1 = cy + (innerR * 0.95f * sin(angle)).toFloat()
+            val x2 = cx + (outerR * cos(angle)).toFloat()
+            val y2 = cy + (outerR * sin(angle)).toFloat()
+            drawLine(c, Offset(x1, y1), Offset(x2, y2), strokeWidth = 2.2.dp.toPx(), cap = StrokeCap.Round)
+        }
     }
 }
 
