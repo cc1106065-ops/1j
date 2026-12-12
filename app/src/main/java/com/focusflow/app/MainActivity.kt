@@ -1670,7 +1670,22 @@ fun FocusScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE) }
-    val savedStyle = initialStyleIndex.coerceIn(0, FocusStyleList.lastIndex)
+    val fallbackStyle = initialStyleIndex.coerceIn(0, FocusStyleList.lastIndex)
+    val isTaskMode = timerState.isRunning
+
+    // 分别持久记忆「纯时间空闲页」与「任务执行倒计时页」上次选择的规格几，切换状态自动回位不互相覆盖
+    var savedTaskStyle by remember {
+        mutableIntStateOf(
+            prefs.getInt("ui_style_index_task", fallbackStyle).coerceIn(0, FocusStyleList.lastIndex)
+        )
+    }
+    var savedClockStyle by remember {
+        mutableIntStateOf(
+            prefs.getInt("ui_style_index_clock", fallbackStyle).coerceIn(0, FocusStyleList.lastIndex)
+        )
+    }
+    var isAutoSwitchingStyle by remember { mutableStateOf(false) }
+    var lastObservedTaskMode by remember { mutableStateOf<Boolean?>(null) }
 
     val hFmt = remember { SimpleDateFormat("HH", Locale.getDefault()) }
     val mFmt = remember { SimpleDateFormat("mm", Locale.getDefault()) }
@@ -1685,13 +1700,43 @@ fun FocusScreen(
     val coroutineScope = rememberCoroutineScope()
 
     val stylePagerState = rememberPagerState(
-        initialPage = savedStyle,
+        initialPage = if (isTaskMode) savedTaskStyle else savedClockStyle,
         pageCount = { FocusStyleList.size }
     )
     var showStyleBadge by remember { mutableStateOf(true) }
+
+    // 当「无任务纯时间」与「有任务执行」状态切换时，自动切回各自上次记忆的规格几
+    LaunchedEffect(isTaskMode) {
+        val prev = lastObservedTaskMode
+        lastObservedTaskMode = isTaskMode
+        if (prev != null && prev != isTaskMode) {
+            val targetStyle = if (isTaskMode) savedTaskStyle else savedClockStyle
+            if (stylePagerState.currentPage != targetStyle) {
+                isAutoSwitchingStyle = true
+                try {
+                    stylePagerState.scrollToPage(targetStyle)
+                    onStyleChanged(targetStyle)
+                } finally {
+                    isAutoSwitchingStyle = false
+                }
+            }
+        }
+    }
+
     LaunchedEffect(stylePagerState.currentPage) {
-        onStyleChanged(stylePagerState.currentPage)
-        prefs.edit().putInt("ui_style_index", stylePagerState.currentPage).apply()
+        val page = stylePagerState.currentPage
+        onStyleChanged(page)
+        if (!isAutoSwitchingStyle) {
+            val editor = prefs.edit().putInt("ui_style_index", page)
+            if (isTaskMode) {
+                savedTaskStyle = page
+                editor.putInt("ui_style_index_task", page)
+            } else {
+                savedClockStyle = page
+                editor.putInt("ui_style_index_clock", page)
+            }
+            editor.apply()
+        }
         showStyleBadge = true
         delay(2000L)
         showStyleBadge = false
@@ -1717,9 +1762,10 @@ fun FocusScreen(
         pageCount = { if (hasQueue) queue.size else 1 }
     )
 
-    LaunchedEffect(timerState.taskId, targetIndex, queue.size) {
+    // 任务开始或结束（包括无下一个计划转纯时间）时，立即无动画精准跳转，杜绝卡在已结束的旧日程页
+    LaunchedEffect(timerState.isRunning, timerState.taskId, targetIndex, queue.size) {
         if (hasQueue && targetIndex in queue.indices && schedulePagerState.currentPage != targetIndex) {
-            schedulePagerState.animateScrollToPage(targetIndex)
+            schedulePagerState.scrollToPage(targetIndex)
         }
     }
 
@@ -1767,7 +1813,7 @@ fun FocusScreen(
                         val task = queue[scheduleIdx]
                         val isThisActive = timerState.isRunning && timerState.taskId == task.id
                         val isThisWaiting = !timerState.isRunning && timerState.isWaitingUpcoming && timerState.taskId == task.id
-                        if (!data.clockOnlyMode && !isThisActive && !isThisWaiting) {
+                        if (!data.clockOnlyMode && !isThisActive && !isThisWaiting && task.endMillis > syncedNowMs) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
