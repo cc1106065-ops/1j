@@ -733,8 +733,41 @@ fun FocusFlowApp() {
         }
     }
 
+    // 空档微行动界面状态：无任务进入纯时间空档时自动显示；戳刘海/正面先切回普通时间界面（不执行代码），回到普通时间界面后再戳才执行代码
+    val isIdleClockMode = !timerState.isRunning && !timerState.isManualMode
+    var idleMicroDismissed by remember { mutableStateOf(false) }
+    LaunchedEffect(isIdleClockMode) {
+        if (isIdleClockMode) {
+            idleMicroDismissed = false
+        }
+    }
+    val showIdleMicroScreen = isIdleClockMode && !idleMicroDismissed
+    var idleMicroDateKey by remember { mutableStateOf(IdleMicroActionStore.todayKey()) }
+    var idleMicroCounts by remember { mutableStateOf(IdleMicroActionStore.loadTodayCounts(context)) }
+    LaunchedEffect(syncedNowMs / 60_000L) {
+        val curKey = IdleMicroActionStore.todayKey()
+        if (curKey != idleMicroDateKey) {
+            idleMicroDateKey = curKey
+            idleMicroCounts = IdleMicroActionStore.loadTodayCounts(context)
+        }
+    }
+
     // 支架三向轻碰动作回调（往上戳 / 往下戳 / 戳正面边框）
     val onStandTriggeredState = rememberUpdatedState<(PokeDirection) -> Unit> { dir ->
+        if (dir == PokeDirection.CENTER && selectedTab == 2 && showIdleMicroScreen) {
+            idleMicroDismissed = true
+            if (focusSettings.pokeFeedbackVibrate) {
+                VibrationHelper.vibrateCustom(
+                    context = context,
+                    durationMs = 45,
+                    gapMs = 30,
+                    count = 1,
+                    amplitudePercent = focusSettings.vibrateAmplitude
+                )
+            }
+            toastMessage = "已切回普通时间界面"
+            return@rememberUpdatedState
+        }
         val actionIdx = when (dir) {
             PokeDirection.UP -> focusSettings.pokeUpActionIndex
             PokeDirection.DOWN -> focusSettings.pokeDownActionIndex
@@ -1181,6 +1214,40 @@ fun FocusFlowApp() {
                 },
                 onSkipPomodoroBreak = {
                     FocusTimerService.skipPomodoroBreak(context)
+                },
+                showIdleMicroScreen = showIdleMicroScreen,
+                isIdleClockMode = isIdleClockMode,
+                idleMicroCounts = idleMicroCounts,
+                onIdleMicroCheckIn = { item ->
+                    val nextCount = (idleMicroCounts[item.id] ?: 0) + 1
+                    val nextMap = idleMicroCounts.toMutableMap().apply { put(item.id, nextCount) }
+                    idleMicroCounts = nextMap
+                    IdleMicroActionStore.saveTodayCounts(context, nextMap)
+                    if (focusSettings.pokeFeedbackVibrate) {
+                        VibrationHelper.vibrateCustom(
+                            context = context,
+                            durationMs = 40,
+                            gapMs = 25,
+                            count = 1,
+                            amplitudePercent = focusSettings.vibrateAmplitude
+                        )
+                    }
+                    toastMessage = "已完成「${item.title}」· 今日第 $nextCount 次"
+                },
+                onIdleMicroDecrement = { item ->
+                    val cur = idleMicroCounts[item.id] ?: 0
+                    if (cur > 0) {
+                        val nextMap = idleMicroCounts.toMutableMap()
+                        if (cur <= 1) nextMap.remove(item.id) else nextMap[item.id] = cur - 1
+                        idleMicroCounts = nextMap
+                        IdleMicroActionStore.saveTodayCounts(context, nextMap)
+                    }
+                },
+                onDismissIdleMicro = {
+                    idleMicroDismissed = true
+                },
+                onReopenIdleMicro = {
+                    idleMicroDismissed = false
                 }
             )
         }
@@ -1753,7 +1820,14 @@ fun FocusScreen(
     onExtendTenMin: (String, String) -> Unit = { _, _ -> },
     onPauseManual: () -> Unit = {},
     onResumeManual: () -> Unit = {},
-    onSkipPomodoroBreak: () -> Unit = {}
+    onSkipPomodoroBreak: () -> Unit = {},
+    showIdleMicroScreen: Boolean = false,
+    isIdleClockMode: Boolean = false,
+    idleMicroCounts: Map<String, Int> = emptyMap(),
+    onIdleMicroCheckIn: (IdleMicroActionItem) -> Unit = {},
+    onIdleMicroDecrement: (IdleMicroActionItem) -> Unit = {},
+    onDismissIdleMicro: () -> Unit = {},
+    onReopenIdleMicro: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE) }
@@ -1895,6 +1969,20 @@ fun FocusScreen(
                 bottomPadding = bottomPadding,
                 onSkipBreak = onSkipPomodoroBreak,
                 onStopPomodoro = onReturnAuto
+            )
+        } else if (showIdleMicroScreen) {
+            IdleMicroActionScreen(
+                clockH = clockH,
+                clockM = clockM,
+                clockS = clockS,
+                ambientMeta = ambientMeta,
+                weatherText = weatherText,
+                counts = idleMicroCounts,
+                isLandscape = isLandscape,
+                bottomPadding = bottomPadding,
+                onCheckIn = onIdleMicroCheckIn,
+                onDecrement = onIdleMicroDecrement,
+                onDismissToClock = onDismissIdleMicro
             )
         } else {
         VerticalPager(
@@ -2049,7 +2137,27 @@ fun FocusScreen(
                 }
             }
         }
-        } // end else (not pomodoro break)
+            if (isIdleClockMode && !showIdleMicroScreen) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .windowInsetsPadding(WindowInsets.displayCutout)
+                        .padding(start = 16.dp, bottom = bottomPadding + 12.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x28000000))
+                        .clickable(onClick = onReopenIdleMicro)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    val total = idleMicroCounts.values.sum()
+                    Text(
+                        text = if (total > 0) "空档微行动 · 今日$total" else "空档微行动",
+                        color = currentStyleMeta.badgeFg.copy(alpha = 0.85f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        } // end else (not pomodoro break / idle micro)
 
         // 顶部居中：专注结束「再续 10 分钟」悬浮小条（默认 15 秒自动收起不挡屏，设置可调时长）
         AnimatedVisibility(
