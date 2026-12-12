@@ -803,6 +803,8 @@ private fun SystemUpdateSection(
 }
 
 
+private data class VibPreset(val name: String, val dur: Int, val gap: Int, val cnt: Int, val amp: Int)
+
 @Composable
 private fun TickAndVibrationSection(
     context: Context,
@@ -829,7 +831,7 @@ private fun TickAndVibrationSection(
             Column(modifier = Modifier.weight(1f)) {
                 Text("任务节点振动提醒（全参数自定义）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
                 Text(
-                    text = "当前：${settings.vibrateDurationMs}ms × ${settings.vibrateCount}次 · 频率 %.1f次/秒 · 强度${settings.vibrateAmplitude}%%".format(freqHz),
+                    text = "当前：${settings.vibrateDurationMs}ms × ${settings.vibrateCount}次 · 频率 ${String.format(java.util.Locale.US, "%.1f", freqHz)}次/秒 · 强度${settings.vibrateAmplitude}%",
                     fontSize = 11.sp,
                     color = PanelAccent,
                     fontWeight = FontWeight.Medium
@@ -885,7 +887,6 @@ private fun TickAndVibrationSection(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            data class VibPreset(val name: String, val dur: Int, val gap: Int, val cnt: Int, val amp: Int)
             val presets = listOf(
                 VibPreset("轻柔单震", 120, 120, 1, 50),
                 VibPreset("清晰双震", 220, 160, 2, 85),
