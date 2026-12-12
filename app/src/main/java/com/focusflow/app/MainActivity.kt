@@ -380,8 +380,34 @@ fun FocusFlowApp() {
         }
     }
 
-    // 实时 OTA 更新循环：开启后每 10 秒自动检测新版本，发现即自动下载并自动打开系统安装界面
-    LaunchedEffect(focusSettings.autoCheckUpdateEnabled, focusSettings.useChinaMirror) {
+    var rootGranted by remember { mutableStateOf(false) }
+
+    // 启动时自动向 Magisk/su 申请或检测 Root 权限（无 Root 手机自动跳过，不影响正常使用）
+    LaunchedEffect(focusSettings.rootEnabled) {
+        rootGranted = if (focusSettings.rootEnabled) {
+            RootAutomationHelper.checkOrRequestRoot()
+        } else {
+            false
+        }
+    }
+
+    // 打开专注时钟期间，每 1 分钟强制刷新一次谷歌日历并拉取最新日程
+    LaunchedEffect(focusSettings.rootCalendarSyncEveryMin, rootGranted) {
+        if (!focusSettings.rootCalendarSyncEveryMin) return@LaunchedEffect
+        delay(5_000L)
+        while (true) {
+            RootAutomationHelper.forceRefreshGoogleCalendar(context, rootGranted)
+            delay(60_000L)
+        }
+    }
+
+    // 实时 OTA 更新循环：开启后每 10 秒自动检测新版本，有 Root 时自动静默安装并重启回到专注时钟
+    LaunchedEffect(
+        focusSettings.autoCheckUpdateEnabled,
+        focusSettings.useChinaMirror,
+        focusSettings.rootSilentUpdateEnabled,
+        rootGranted
+    ) {
         if (!focusSettings.autoCheckUpdateEnabled) return@LaunchedEffect
         var lastTriggeredVersionCode = 0
         var autoDownloading = false
@@ -410,8 +436,16 @@ fun FocusFlowApp() {
                         }
                         autoDownloading = false
                         dl.onSuccess { apkFile ->
-                            toastMessage = "v${info.versionName} 下载完成，正在打开安装界面…"
-                            AppUpdater.installApk(context, apkFile)
+                            if (rootGranted && focusSettings.rootSilentUpdateEnabled) {
+                                toastMessage = "v${info.versionName} 下载完成，Root 静默更新并自动重启…"
+                                val ok = RootAutomationHelper.silentInstallApkAndRelaunch(apkFile)
+                                if (!ok) {
+                                    AppUpdater.installApk(context, apkFile)
+                                }
+                            } else {
+                                toastMessage = "v${info.versionName} 下载完成，正在打开安装界面…"
+                                AppUpdater.installApk(context, apkFile)
+                            }
                         }.onFailure {
                             // 下载失败允许下一轮 10 秒后自动重试
                             lastTriggeredVersionCode = 0

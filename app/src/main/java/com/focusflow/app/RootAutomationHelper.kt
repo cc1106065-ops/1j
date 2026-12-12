@@ -1,0 +1,111 @@
+package com.focusflow.app
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+object RootAutomationHelper {
+
+    @Volatile
+    private var cachedRoot: Boolean? = null
+
+    @Volatile
+    private var dozeWhitelistedOnce: Boolean = false
+
+    const val VPN_SCRIPT_PATH = "/data/adb/modules/a3_focus_vpn_auto/run_vpn_focus.sh"
+
+    suspend fun checkOrRequestRoot(forceCheck: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (!forceCheck && cachedRoot == true) return@withContext true
+        val (ok, out) = runRootCommand("id", timeoutSec = 10L)
+        val granted = ok && out.contains("uid=0")
+        cachedRoot = granted
+        granted
+    }
+
+    suspend fun runRootCommand(command: String, timeoutSec: Long = 15L): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            var process: Process? = null
+            try {
+                process = ProcessBuilder("su", "-c", command)
+                    .redirectErrorStream(true)
+                    .start()
+                val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
+                if (!finished) {
+                    process.destroyForcibly()
+                    return@withContext Pair(false, "命令执行超时")
+                }
+                val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+                val code = process.exitValue()
+                Pair(code == 0, output)
+            } catch (e: Exception) {
+                Pair(false, e.message ?: "无法调用 su")
+            } finally {
+                try {
+                    process?.destroy()
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+    suspend fun forceRefreshGoogleCalendar(context: Context, useRoot: Boolean) {
+        // 1. 触发 Android 系统级日历云端同步（支持所有谷歌账号）
+        withContext(Dispatchers.IO) {
+            CalendarHelper.requestSystemSync(context)
+        }
+        // 2. 若已获 Root，唤醒谷歌日历与 GMS 同步服务并加入 Doze 白名单，防止 ColorOS 休眠断同步
+        if (useRoot) {
+            val cmd = buildString {
+                if (!dozeWhitelistedOnce) {
+                    append("dumpsys deviceidle whitelist +com.google.android.calendar +com.focusflow.app +com.google.android.gms +com.android.providers.calendar >/dev/null 2>&1; ")
+                    dozeWhitelistedOnce = true
+                }
+                append("am set-standby-bucket com.google.android.calendar active >/dev/null 2>&1; ")
+                append("am set-standby-bucket com.google.android.gms active >/dev/null 2>&1; ")
+                append("am set-standby-bucket com.focusflow.app active >/dev/null 2>&1; ")
+                append("cmd content call --uri content://com.android.calendar --method sync >/dev/null 2>&1 || true")
+            }
+            runRootCommand(cmd, timeoutSec = 8L)
+        }
+        // 3. 立即刷新专注时钟本地日程队列
+        withContext(Dispatchers.Main) {
+            FocusTimerService.requestRefresh(context)
+        }
+    }
+
+    suspend fun silentInstallApkAndRelaunch(apkFile: File): Boolean = withContext(Dispatchers.IO) {
+        if (!apkFile.exists() || apkFile.length() <= 0L) return@withContext false
+        val safePath = apkFile.absolutePath.replace("\"", "\\\"")
+        // 兼容 Android 10 (cmd package install -r -S) 与旧版 pm install，安装完成后自动重新拉起专注时钟
+        val installScript = buildString {
+            append("APK=\"$safePath\"; ")
+            append("TMP=\"/data/local/tmp/focusflow_ota.apk\"; ")
+            append("cp -f \"\$APK\" \"\$TMP\" && chmod 644 \"\$TMP\"; ")
+            append("SIZE=\$(wc -c < \"\$TMP\" 2>/dev/null); ")
+            append("nohup sh -c '")
+            append("sleep 1; ")
+            append("(cat \"/data/local/tmp/focusflow_ota.apk\" | cmd package install -r -S '\"\${SIZE}\"' >/dev/null 2>&1 ")
+            append("|| su 2000 -c \"pm install -r /data/local/tmp/focusflow_ota.apk\" >/dev/null 2>&1 ")
+            append("|| pm install -r /data/local/tmp/focusflow_ota.apk >/dev/null 2>&1); ")
+            append("rm -f /data/local/tmp/focusflow_ota.apk; ")
+            append("sleep 1; ")
+            append("monkey -p com.focusflow.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1")
+            append("' >/dev/null 2>&1 &")
+        }
+        val (ok, _) = runRootCommand(installScript, timeoutSec = 10L)
+        ok
+    }
+
+    suspend fun runVpnFocusScript(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val (exists, _) = runRootCommand("[ -f \"$VPN_SCRIPT_PATH\" ] && echo OK", timeoutSec = 5L)
+        if (!exists) {
+            return@withContext Pair(false, "未检测到模块脚本，请先在 MT 管理器安装定时刷新模块")
+        }
+        val (ok, msg) = runRootCommand(
+            "nohup sh \"$VPN_SCRIPT_PATH\" --manual >/data/local/tmp/focus_vpn.log 2>&1 &",
+            timeoutSec = 8L
+        )
+        if (ok) Pair(true, "已启动 99 加速与专注刷新脚本") else Pair(false, "启动失败：$msg")
+    }
+}

@@ -63,7 +63,10 @@ fun loadFocusSettings(context: Context): FocusSettings {
         vibrateAmplitude = p.getInt("set_vib_amp", 85).coerceIn(20, 100),
         tickSoundEnabled = p.getBoolean("set_tick_on", false),
         tickSoundIndex = p.getInt("set_tick_idx", 0).coerceIn(0, ClockTickPreset.entries.lastIndex),
-        tickSoundVolume = p.getFloat("set_tick_vol", 0.55f).coerceIn(0.05f, 1.0f)
+        tickSoundVolume = p.getFloat("set_tick_vol", 0.55f).coerceIn(0.05f, 1.0f),
+        rootEnabled = p.getBoolean("set_root_on", true),
+        rootSilentUpdateEnabled = p.getBoolean("set_root_silent_upd", true),
+        rootCalendarSyncEveryMin = p.getBoolean("set_root_cal_1m", true)
     )
 }
 
@@ -93,6 +96,9 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putBoolean("set_tick_on", s.tickSoundEnabled)
         .putInt("set_tick_idx", s.tickSoundIndex)
         .putFloat("set_tick_vol", s.tickSoundVolume)
+        .putBoolean("set_root_on", s.rootEnabled)
+        .putBoolean("set_root_silent_upd", s.rootSilentUpdateEnabled)
+        .putBoolean("set_root_cal_1m", s.rootCalendarSyncEveryMin)
         .apply()
 }
 
@@ -798,6 +804,132 @@ private fun SystemUpdateSection(
                     )
                 }
             }
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    var rootAuthorized by remember { mutableStateOf<Boolean?>(null) }
+    var rootActionHint by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        if (settings.rootEnabled) {
+            rootAuthorized = RootAutomationHelper.checkOrRequestRoot()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCardBg)
+            .border(1.dp, PanelBorder, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Root 自动化（静默更新 & 1分钟日历刷新）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                val rootLabel = when (rootAuthorized) {
+                    true -> "Root 状态：已授权 ✓（Magisk）"
+                    false -> "Root 状态：未授权（普通手机不影响使用）"
+                    null -> "Root 状态：检测中…"
+                }
+                Text(rootLabel, fontSize = 11.sp, color = if (rootAuthorized == true) Color(0xFF1B8A4B) else PanelSub)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(PanelInk)
+                    .clickable {
+                        rootActionHint = "正在向 Magisk 申请 Root 权限…"
+                        scope.launch {
+                            val ok = RootAutomationHelper.checkOrRequestRoot(forceCheck = true)
+                            rootAuthorized = ok
+                            rootActionHint = if (ok) "Root 权限已获取成功！" else "未获取到 Root 权限，请在 Magisk 授权"
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text("申请 Root", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Root 静默自动更新（免点安装）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("下载新版本后直接后台覆盖安装并自动重新打开专注", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.rootSilentUpdateEnabled,
+                onCheckedChange = { onChange(settings.copy(rootSilentUpdateEnabled = it)) }
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("每 1 分钟强制同步谷歌日历", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("打开专注期间每 60 秒主动拉取谷歌云端最新日程", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.rootCalendarSyncEveryMin,
+                onCheckedChange = { onChange(settings.copy(rootCalendarSyncEveryMin = it)) }
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PanelAccent)
+                    .clickable {
+                        rootActionHint = "正在强制同步谷歌日历…"
+                        scope.launch {
+                            RootAutomationHelper.forceRefreshGoogleCalendar(context, rootAuthorized == true)
+                            rootActionHint = "已触发谷歌日历云端刷新！"
+                        }
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("立即刷新日历", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF1F2937))
+                    .clickable {
+                        rootActionHint = "正在执行 99 加速 + 刷新脚本…"
+                        scope.launch {
+                            val (_, msg) = RootAutomationHelper.runVpnFocusScript()
+                            rootActionHint = msg
+                        }
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("执行 99 加速刷新", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        if (rootActionHint.isNotEmpty()) {
+            Text(rootActionHint, fontSize = 11.sp, color = PanelInk)
         }
     }
 }

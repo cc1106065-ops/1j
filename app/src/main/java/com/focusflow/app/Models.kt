@@ -88,7 +88,11 @@ data class FocusSettings(
     // 钟表滴答声设置
     val tickSoundEnabled: Boolean = false,
     val tickSoundIndex: Int = 0,
-    val tickSoundVolume: Float = 0.55f
+    val tickSoundVolume: Float = 0.55f,
+    // Root 权限自动化（OPPO A3 静默自动更新 + 每分钟强制同步谷歌日历）
+    val rootEnabled: Boolean = true,
+    val rootSilentUpdateEnabled: Boolean = true,
+    val rootCalendarSyncEveryMin: Boolean = true
 )
 
 data class TimerState(
