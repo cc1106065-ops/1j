@@ -277,6 +277,7 @@ fun FocusFlowApp() {
     var styleNextTrigger by remember { mutableIntStateOf(0) }
     var peekBrightUntilMs by remember { mutableLongStateOf(0L) }
     var schedulePeekOpen by remember { mutableStateOf(false) }
+    var schedulePeekTab by remember { mutableIntStateOf(0) } // 0=今日日程, 1=今日任务, 2=日程+任务同屏
     var schedulePeekSec by remember { mutableIntStateOf(0) }
     var deepWorkRecords by remember { mutableStateOf(DeepWorkStore.loadAll(context)) }
     var weekGoal by remember { mutableIntStateOf(DeepWorkStore.loadWeekGoal(context)) }
@@ -357,15 +358,47 @@ fun FocusFlowApp() {
         ClockTickEngine.setEnabled(focusSettings.tickSoundEnabled, tp)
     }
 
-    // 启动后 3 秒静默检查一次 OTA 更新
-    LaunchedEffect(Unit) {
-        delay(3000L)
-        val res = AppUpdater.checkLatest(focusSettings.useChinaMirror)
-        res.onSuccess { info ->
-            latestRelease = info
-            if (info.versionCode > BuildConfig.VERSION_CODE) {
-                toastMessage = "发现新版本 v${info.versionName}，点设置可一键更新"
+    // 实时 OTA 更新循环：开启后每 10 秒自动检测新版本，发现即自动下载并自动打开系统安装界面
+    LaunchedEffect(focusSettings.autoCheckUpdateEnabled, focusSettings.useChinaMirror) {
+        if (!focusSettings.autoCheckUpdateEnabled) return@LaunchedEffect
+        var lastTriggeredVersionCode = 0
+        var autoDownloading = false
+        delay(2000L)
+        while (true) {
+            if (!autoDownloading) {
+                val res = AppUpdater.checkLatest(focusSettings.useChinaMirror)
+                res.onSuccess { info ->
+                    latestRelease = info
+                    if (info.versionCode > BuildConfig.VERSION_CODE &&
+                        info.versionCode > lastTriggeredVersionCode
+                    ) {
+                        lastTriggeredVersionCode = info.versionCode
+                        autoDownloading = true
+                        toastMessage = "发现新版本 v${info.versionName}，正在自动下载…"
+                        var lastShownPct = -10
+                        val dl = AppUpdater.downloadApk(
+                            context = context,
+                            apkUrl = info.apkUrl,
+                            useChinaMirror = focusSettings.useChinaMirror
+                        ) { pct ->
+                            if (pct - lastShownPct >= 20 || pct == 100) {
+                                lastShownPct = pct
+                                toastMessage = "自动下载 v${info.versionName}：$pct%"
+                            }
+                        }
+                        autoDownloading = false
+                        dl.onSuccess { apkFile ->
+                            toastMessage = "v${info.versionName} 下载完成，正在打开安装界面…"
+                            AppUpdater.installApk(context, apkFile)
+                        }.onFailure {
+                            // 下载失败允许下一轮 10 秒后自动重试
+                            lastTriggeredVersionCode = 0
+                            toastMessage = "自动下载失败，10秒后自动重试"
+                        }
+                    }
+                }
             }
+            delay(10_000L)
         }
     }
 
@@ -377,8 +410,9 @@ fun FocusFlowApp() {
         }
     }
 
-    val openSchedulePeek: () -> Unit = {
+    val openSchedulePeek: (Int) -> Unit = { tab ->
         val dur = focusSettings.schedulePeekDurationSec
+        schedulePeekTab = tab.coerceIn(0, 2)
         schedulePeekOpen = true
         schedulePeekSec = dur
     }
@@ -396,14 +430,16 @@ fun FocusFlowApp() {
         }
     }
 
-    // 今日日程预览倒计时（0 表示常驻不自动关闭）
+    // 日程/任务预览浮层倒计时（0 表示常驻不自动关闭；弹窗输入新任务时暂停倒计时）
     LaunchedEffect(schedulePeekOpen, focusSettings.schedulePeekDurationSec) {
         if (schedulePeekOpen && schedulePeekSec > 0) {
             while (schedulePeekOpen && schedulePeekSec > 0) {
                 delay(1000L)
-                schedulePeekSec = (schedulePeekSec - 1).coerceAtLeast(0)
+                if (!showNewTaskDialog) {
+                    schedulePeekSec = (schedulePeekSec - 1).coerceAtLeast(0)
+                }
             }
-            if (schedulePeekSec == 0) {
+            if (schedulePeekSec == 0 && !showNewTaskDialog) {
                 schedulePeekOpen = false
             }
         }
@@ -501,11 +537,11 @@ fun FocusFlowApp() {
                 toastMessage = "$prefix：${if (nextOn) "正在开启离线语音" else "已关闭离线语音"}"
             }
             TouchAction.SHOW_SCHEDULE_20S -> {
-                if (schedulePeekOpen) {
+                if (schedulePeekOpen && schedulePeekTab == 0) {
                     schedulePeekOpen = false
                     schedulePeekSec = 0
                 } else {
-                    openSchedulePeek()
+                    openSchedulePeek(0)
                     val dur = focusSettings.schedulePeekDurationSec
                     val hint = when {
                         dur == 0 -> "常驻显示"
@@ -513,6 +549,24 @@ fun FocusFlowApp() {
                         else -> "${dur}秒后恢复"
                     }
                     toastMessage = "$prefix：今日全部日程（$hint）"
+                }
+            }
+            TouchAction.SHOW_TASKS_PEEK -> {
+                if (schedulePeekOpen && schedulePeekTab == 1) {
+                    schedulePeekOpen = false
+                    schedulePeekSec = 0
+                } else {
+                    openSchedulePeek(1)
+                    toastMessage = "$prefix：今日任务清单"
+                }
+            }
+            TouchAction.SHOW_SCHEDULE_AND_TASKS -> {
+                if (schedulePeekOpen && schedulePeekTab == 2) {
+                    schedulePeekOpen = false
+                    schedulePeekSec = 0
+                } else {
+                    openSchedulePeek(2)
+                    toastMessage = "$prefix：今日日程 + 今日任务"
                 }
             }
             TouchAction.TOGGLE_TICK -> {
@@ -545,53 +599,48 @@ fun FocusFlowApp() {
         }
     }
 
-    // 语音指令解析与执行（海量多同义词自然口令匹配）
+    // 语音指令解析与执行（精简高频常用口令，抗误触、识别更准）
     val onVoiceCommandState = rememberUpdatedState<(String) -> Boolean> { raw ->
         val t = raw.lowercase(Locale.ROOT).replace(" ", "")
         fun hasAny(vararg keys: String): Boolean = keys.any { t.contains(it) }
         when {
-            // 关闭日程预览 / 返回时钟主页
             hasAny("关闭日程", "关日程") -> {
                 schedulePeekOpen = false
                 schedulePeekSec = 0
-                toastMessage = "语音指令：已关闭日程预览"
+                toastMessage = "语音指令：已关闭日程"
                 true
             }
-            // 钟表滴答声控制
-            hasAny("关闭滴答", "关滴答", "停止滴答", "停滴答") -> {
+            hasAny("关闭滴答", "关滴答") -> {
                 updateSettings(focusSettings.copy(tickSoundEnabled = false))
                 toastMessage = "语音指令：已关闭钟表滴答声"
                 true
             }
-            hasAny("换滴答", "下一个滴答", "切换滴答") -> {
+            hasAny("换滴答", "下一个滴答") -> {
                 val nextIdx = (focusSettings.tickSoundIndex + 1) % ClockTickPreset.entries.size
                 val tp = ClockTickPreset.entries[nextIdx]
                 updateSettings(focusSettings.copy(tickSoundIndex = nextIdx, tickSoundEnabled = true))
                 toastMessage = "语音切换滴答：${tp.displayName}"
                 true
             }
-            hasAny("打开滴答", "开启滴答", "滴答", "钟表声", "秒针声") -> {
+            hasAny("打开滴答", "开启滴答", "滴答") -> {
                 updateSettings(focusSettings.copy(tickSoundEnabled = true))
                 val tp = ClockTickPreset.entries[focusSettings.tickSoundIndex.coerceIn(0, ClockTickPreset.entries.lastIndex)]
                 toastMessage = "语音开启：${tp.displayName}"
                 true
             }
-            // 暂停 / 停止学习声音
-            hasAny("暂停", "暂听", "停止", "关闭声音", "关声音", "关掉声音", "静音", "别放了", "停一下", "安静") -> {
+            hasAny("暂停", "暂听", "停止", "关闭声音", "静音") -> {
                 FocusSoundEngine.stop()
                 toastMessage = "语音指令：已暂停专注声音"
                 true
             }
-            // 切换下一套界面 / 规格 / 菜单 / 下一页
-            hasAny("下一套", "下一页", "换界面", "换规格", "下一个规格", "下个规格", "换样式", "下一个样式", "下个样式", "换主题", "换皮肤", "换菜单", "切换界面", "切换规格", "切换样式", "换一个界面", "换一个风格", "换风格") -> {
+            hasAny("下一页", "下一套", "换规格", "下一个规格", "换界面", "换菜单") -> {
                 schedulePeekOpen = false
                 selectedTab = 2
                 styleNextTrigger += 1
                 toastMessage = "语音切换：下一套界面规格"
                 true
             }
-            // 切换下一个学习声音
-            hasAny("下一个声音", "下个声音", "下一首", "换一首", "换声音", "切换声音", "换白噪音", "换个声音", "下一个", "换一个") -> {
+            hasAny("下一个", "下一首", "换声音") -> {
                 val nextIdx = (focusSettings.soundPresetIndex + 1) % FocusSoundPreset.entries.size
                 val p = FocusSoundPreset.entries[nextIdx]
                 updateSettings(focusSettings.copy(soundPresetIndex = nextIdx))
@@ -599,114 +648,105 @@ fun FocusFlowApp() {
                 toastMessage = "语音切换：${p.displayName}"
                 true
             }
-            // 直达脑波 / 白噪音
-            hasAny("阿尔法", "阿法", "放松波", "学习波") -> {
+            hasAny("阿尔法", "阿法") -> {
                 val idx = FocusSoundPreset.ALPHA_10HZ.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = idx))
                 FocusSoundEngine.start(FocusSoundPreset.ALPHA_10HZ)
                 toastMessage = "语音开启：标准阿尔法波 (10Hz)"
                 true
             }
-            hasAny("棕噪", "暗噪", "中噪", "褐噪", "低频噪", "深噪") -> {
+            hasAny("棕噪", "暗噪", "中噪") -> {
                 val idx = FocusSoundPreset.BROWN_NOISE.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = idx))
                 FocusSoundEngine.start(FocusSoundPreset.BROWN_NOISE)
                 toastMessage = "语音开启：棕噪音（暗噪音）"
                 true
             }
-            hasAny("白噪", "经典白噪") -> {
+            hasAny("白噪") -> {
                 val idx = FocusSoundPreset.WHITE_NOISE.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = idx))
                 FocusSoundEngine.start(FocusSoundPreset.WHITE_NOISE)
                 toastMessage = "语音开启：白噪音"
                 true
             }
-            hasAny("粉红", "粉噪") -> {
-                val idx = FocusSoundPreset.PINK_NOISE.ordinal
-                updateSettings(focusSettings.copy(soundPresetIndex = idx))
-                FocusSoundEngine.start(FocusSoundPreset.PINK_NOISE)
-                toastMessage = "语音开启：粉红噪音"
-                true
-            }
-            hasAny("绿噪", "自然噪") -> {
-                val idx = FocusSoundPreset.GREEN_NOISE.ordinal
-                updateSettings(focusSettings.copy(soundPresetIndex = idx))
-                FocusSoundEngine.start(FocusSoundPreset.GREEN_NOISE)
-                toastMessage = "语音开启：绿噪音"
-                true
-            }
-            hasAny("雨声", "深雨", "下雨", "听雨") -> {
+            hasAny("雨声") -> {
                 val idx = FocusSoundPreset.RAIN_DARK.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = idx))
                 FocusSoundEngine.start(FocusSoundPreset.RAIN_DARK)
                 toastMessage = "语音开启：深雨暗噪"
                 true
             }
-            hasAny("伽马", "嘎玛", "高频专注", "灵感波") -> {
+            hasAny("伽马", "嘎玛") -> {
                 val idx = FocusSoundPreset.GAMMA_40HZ.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = idx))
                 FocusSoundEngine.start(FocusSoundPreset.GAMMA_40HZ)
                 toastMessage = "语音开启：标准伽马波 (40Hz)"
                 true
             }
-            hasAny("贝塔", "清醒波", "提神波") -> {
+            hasAny("贝塔") -> {
                 val idx = FocusSoundPreset.LOW_BETA_16HZ.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = idx))
                 FocusSoundEngine.start(FocusSoundPreset.LOW_BETA_16HZ)
                 toastMessage = "语音开启：低贝塔波 (16Hz)"
                 true
             }
-            hasAny("西塔", "冥想波", "记忆波") -> {
+            hasAny("西塔") -> {
                 val idx = FocusSoundPreset.THETA_5HZ.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = idx))
                 FocusSoundEngine.start(FocusSoundPreset.THETA_5HZ)
                 toastMessage = "语音开启：深西塔波 (5Hz)"
                 true
             }
-            hasAny("德尔塔", "助眠", "睡觉波") -> {
+            hasAny("助眠", "德尔塔") -> {
                 val idx = FocusSoundPreset.DELTA_2_5HZ.ordinal
                 updateSettings(focusSettings.copy(soundPresetIndex = idx))
                 FocusSoundEngine.start(FocusSoundPreset.DELTA_2_5HZ)
                 toastMessage = "语音开启：德尔塔助眠波 (2.5Hz)"
                 true
             }
-            // 播放当前声音
-            hasAny("播放", "播方", "打开声音", "开启声音", "开始声音", "放声音", "放音乐", "打开白噪音", "开始专注声", "来点声音", "继续") -> {
+            hasAny("播放", "播方", "继续", "继续播放", "打开声音") -> {
                 val p = FocusSoundPreset.entries[focusSettings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
                 FocusSoundEngine.start(p)
                 toastMessage = "语音播放：${p.displayName}"
                 true
             }
-            // 切换背景 / 夜间模式
-            hasAny("切换背景", "换背景", "纯黑", "黑背景", "黑色背景", "夜间模式", "暗黑模式", "黑夜模式", "关灯", "白背景", "白色背景", "白天模式", "亮色背景") -> {
+            hasAny("切换背景", "换背景", "纯黑", "黑背景", "白背景") -> {
                 val nextBg = if (customConfig.bgColorIndex == 1) 0 else 1
                 updateConfig(customConfig.copy(bgColorIndex = nextBg))
                 toastMessage = if (nextBg == 1) "语音切换：纯黑夜间背景" else "语音切换：默认浅色背景"
                 true
             }
-            // 临时提亮
-            hasAny("提亮", "亮一点", "调亮", "开灯", "太暗了") -> {
+            hasAny("提亮", "亮一点") -> {
                 peekBrightUntilMs = System.currentTimeMillis() + 8000L
                 toastMessage = "语音指令：临时提亮 8 秒"
                 true
             }
-            // 查看今日全部日程 / 今日所有任务（海量同义词）
-            hasAny("日程", "日城", "任务", "安排", "计划", "课表") -> {
-                openSchedulePeek()
+            hasAny("日程和任务", "任务和日程") -> {
+                openSchedulePeek(2)
+                toastMessage = "语音指令：今日日程 + 今日任务"
+                true
+            }
+            hasAny("任务", "待办") -> {
+                openSchedulePeek(1)
+                val dur = focusSettings.schedulePeekDurationSec
+                val hint = if (dur == 0) "常驻" else if (dur >= 60) "${dur / 60}分钟" else "${dur}秒"
+                toastMessage = "语音指令：今日任务清单（$hint）"
+                true
+            }
+            hasAny("日程", "日城", "安排") -> {
+                openSchedulePeek(0)
                 val dur = focusSettings.schedulePeekDurationSec
                 val hint = if (dur == 0) "常驻" else if (dur >= 60) "${dur / 60}分钟" else "${dur}秒"
                 toastMessage = "语音指令：今日全部日程（$hint）"
                 true
             }
-            // 打开深度工作记分板
-            hasAny("记分板", "积分板", "深度工作", "打卡表", "打分板", "统计表", "成绩单") -> {
+            hasAny("记分板", "积分板", "深度工作") -> {
                 schedulePeekOpen = false
                 selectedTab = 3
                 toastMessage = "语音指令：打开深度工作周记分板"
                 true
             }
-            // 返回专注时钟主页 / 关闭浮层
-            hasAny("回主页", "返回时钟", "回到时钟", "专注页面", "看时间", "返回", "关闭") -> {
+            hasAny("返回", "回主页") -> {
                 schedulePeekOpen = false
                 schedulePeekSec = 0
                 showEditPanel = false
@@ -715,19 +755,17 @@ fun FocusFlowApp() {
                 toastMessage = "语音指令：返回专注时钟"
                 true
             }
-            // 同步日历
-            hasAny("同步", "刷新日历", "更新日历", "刷新日程") -> {
+            hasAny("同步", "刷新日历") -> {
                 FocusTimerService.requestRefresh(context)
                 toastMessage = "语音指令：正在同步谷歌日历…"
                 true
             }
-            // 显示 / 隐藏底栏
-            hasAny("隐藏底栏", "收起底栏", "全屏") -> {
+            hasAny("隐藏底栏") -> {
                 dockVisible = false
                 toastMessage = "语音指令：已隐藏底栏"
                 true
             }
-            hasAny("显示底栏", "打开底栏", "呼出底栏", "菜单") -> {
+            hasAny("显示底栏") -> {
                 dockVisible = true
                 toastMessage = "语音指令：已显示底栏"
                 true
@@ -895,11 +933,20 @@ fun FocusFlowApp() {
         ) {
             SchedulePeekOverlay(
                 events = calendarEvents,
+                todos = todos,
                 activeTaskId = if (timerState.isRunning) timerState.taskId else "",
                 completedEventIds = todayCompletedIds,
+                activeTab = schedulePeekTab,
+                onSelectTab = { schedulePeekTab = it },
+                isLandscape = isLandscape,
                 remainSec = schedulePeekSec,
                 isPersistent = focusSettings.schedulePeekDurationSec == 0,
                 onToggleEventDone = toggleCalendarEventDone,
+                onToggleTodo = { id ->
+                    todos = todos.map { if (it.id == id) it.copy(done = !it.done) else it }
+                    TodoStore.save(context, todos)
+                },
+                onAddTodoClick = { showNewTaskDialog = true },
                 onOpenScoreboard = {
                     schedulePeekOpen = false
                     schedulePeekSec = 0
@@ -2045,7 +2092,7 @@ fun NewTaskDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("任务名称") },
+                    label = { Text("任务名称（如：拿快递 / 退货）") },
                     singleLine = true
                 )
                 OutlinedTextField(
@@ -2058,15 +2105,26 @@ fun NewTaskDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    val t = title.trim().ifEmpty { "自由专注" }
-                    val m = (minutesText.toIntOrNull() ?: 25).coerceIn(1, 360)
-                    onConfirm(t, m, true)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = InkBlack)
-            ) {
-                Text("开始专注", color = Color.White)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(
+                    onClick = {
+                        val t = title.trim().ifEmpty { "今日任务" }
+                        val m = (minutesText.toIntOrNull() ?: 25).coerceIn(1, 360)
+                        onConfirm(t, m, false)
+                    }
+                ) {
+                    Text("仅存任务", color = LavenderProgress, fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = {
+                        val t = title.trim().ifEmpty { "自由专注" }
+                        val m = (minutesText.toIntOrNull() ?: 25).coerceIn(1, 360)
+                        onConfirm(t, m, true)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = InkBlack)
+                ) {
+                    Text("开始专注", color = Color.White)
+                }
             }
         },
         dismissButton = {
@@ -2080,35 +2138,41 @@ fun NewTaskDialog(
 @Composable
 private fun SchedulePeekOverlay(
     events: List<CalendarTask>,
+    todos: List<TodoItem>,
     activeTaskId: String,
     completedEventIds: Set<String>,
+    activeTab: Int,
+    onSelectTab: (Int) -> Unit,
+    isLandscape: Boolean,
     remainSec: Int,
     isPersistent: Boolean,
     onToggleEventDone: (CalendarTask) -> Unit,
+    onToggleTodo: (String) -> Unit,
+    onAddTodoClick: () -> Unit,
     onOpenScoreboard: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val dateTitle = remember { SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(Date()) }
-    val listState = rememberLazyListState()
+    val scheduleListState = rememberLazyListState()
 
-    // 打开时自动滚动到当前正在进行的日程（若当前空闲则滚动到下一个即将开始的日程）作为顶部第一条，向上滑可看已完成/已过去的日程
-    LaunchedEffect(events, activeTaskId) {
-        if (events.isNotEmpty()) {
+    // 打开时自动滚动到当前正在进行的日程（或下一个即将开始的日程）作为顶部第一条
+    LaunchedEffect(events, activeTaskId, activeTab) {
+        if (events.isNotEmpty() && (activeTab == 0 || activeTab == 2)) {
             val now = System.currentTimeMillis()
             val idx = events.indexOfFirst { it.id == activeTaskId && activeTaskId.isNotEmpty() }
                 .takeIf { it >= 0 }
                 ?: events.indexOfFirst { now in it.startMillis until it.endMillis }.takeIf { it >= 0 }
                 ?: events.indexOfFirst { it.startMillis >= now }.takeIf { it >= 0 }
                 ?: events.lastIndex
-            listState.scrollToItem(idx.coerceIn(0, events.lastIndex))
+            scheduleListState.scrollToItem(idx.coerceIn(0, events.lastIndex))
         }
     }
 
     val closeBadgeText = if (isPersistent) {
-        "常驻显示 · 点此关闭"
+        "常驻 · 关闭"
     } else {
-        "${remainSec}秒后自动恢复 · 点此关闭"
+        "${remainSec}秒 · 关闭"
     }
 
     Box(
@@ -2116,31 +2180,75 @@ private fun SchedulePeekOverlay(
             .fillMaxSize()
             .background(Color(0xF7F7F5F0))
             .windowInsetsPadding(WindowInsets.displayCutout)
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            // 顶部切换栏：今日日程 | 今日任务 | 同屏 + 新增任务 + 记分板 + 关闭
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
                 ) {
-                    Text("今日全部日程", fontSize = 24.sp, fontWeight = FontWeight.Black, color = InkBlack)
-                    Text("$dateTitle · 勾选圆圈自动涂黑记分板", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = SubGray)
+                    listOf(
+                        0 to "今日日程 (${events.size})",
+                        1 to "今日任务 (${todos.count { !it.done }})",
+                        2 to "日程+任务"
+                    ).forEach { (idx, label) ->
+                        val selected = activeTab == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (selected) InkBlack else Color.White)
+                                .border(1.dp, if (selected) InkBlack else Color(0xFFDCDAD3), RoundedCornerShape(50))
+                                .clickable { onSelectTab(idx) }
+                                .padding(horizontal = 13.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Color.White else InkBlack
+                            )
+                        }
+                    }
+                    Text(
+                        text = dateTitle,
+                        fontSize = 12.sp,
+                        color = SubGray,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (activeTab == 1 || activeTab == 2) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xFF1B8A4B))
+                                .clickable(onClick = onAddTodoClick)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("+ 加任务", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(Color(0xFFEBE8FF))
                             .clickable(onClick = onOpenScoreboard)
-                            .padding(horizontal = 13.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text("记分板", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF5B3EE8))
                     }
@@ -2149,118 +2257,273 @@ private fun SchedulePeekOverlay(
                             .clip(RoundedCornerShape(50))
                             .background(InkBlack)
                             .clickable(onClick = onDismiss)
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            text = closeBadgeText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
+                        Text(closeBadgeText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (events.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("今天暂无日历日程（点击返回）", fontSize = 18.sp, color = SubGray, fontWeight = FontWeight.Medium)
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            when (activeTab) {
+                0 -> SchedulePeekList(
+                    events = events,
+                    activeTaskId = activeTaskId,
+                    completedEventIds = completedEventIds,
+                    timeFmt = timeFmt,
+                    listState = scheduleListState,
+                    compact = false,
+                    onToggleEventDone = onToggleEventDone,
                     modifier = Modifier.fillMaxSize()
-                ) {
-                    items(events, key = { it.id }) { ev ->
-                        val s = timeFmt.format(Date(ev.startMillis))
-                        val e = timeFmt.format(Date(ev.endMillis))
-                        val now = System.currentTimeMillis()
-                        val isNow = ev.id == activeTaskId || (now in ev.startMillis until ev.endMillis)
-                        val isDone = ev.id in completedEventIds
-                        val isPast = ev.endMillis <= now && !isNow
-
+                )
+                1 -> TodoPeekList(
+                    todos = todos,
+                    compact = false,
+                    onToggleTodo = onToggleTodo,
+                    onAddTodoClick = onAddTodoClick,
+                    modifier = Modifier.fillMaxSize()
+                )
+                else -> {
+                    if (isLandscape) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(
-                                    when {
-                                        isNow -> Color(0xFFECE7FF)
-                                        isDone -> Color(0xFFF3F3F5)
-                                        else -> Color.White
-                                    }
-                                )
-                                .border(
-                                    width = if (isNow) 2.dp else 1.dp,
-                                    color = if (isNow) Color(0xFF7B61FF) else Color(0xFFE4E2DC),
-                                    shape = RoundedCornerShape(18.dp)
-                                )
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = "$s - $e",
-                                    fontSize = 21.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = when {
-                                        isNow -> Color(0xFF6D52E8)
-                                        isDone || isPast -> SubGray
-                                        else -> InkBlack
-                                    }
-                                )
-                                Text(
-                                    text = ev.title,
-                                    fontSize = 21.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDone || isPast) SubGray else InkBlack,
-                                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Column(modifier = Modifier.weight(1.15f).fillMaxHeight()) {
+                                Text("今日日程（排程）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SubGray)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                SchedulePeekList(
+                                    events = events,
+                                    activeTaskId = activeTaskId,
+                                    completedEventIds = completedEventIds,
+                                    timeFmt = timeFmt,
+                                    listState = scheduleListState,
+                                    compact = true,
+                                    onToggleEventDone = onToggleEventDone,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Text(
-                                    text = when {
-                                        isNow -> "进行中 · ${ev.durationMinutes}分钟"
-                                        isDone -> "已完成"
-                                        isPast -> "已过 · ${ev.durationMinutes}分钟"
-                                        else -> "${ev.durationMinutes}分钟"
-                                    },
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isNow) Color(0xFF6D52E8) else SubGray
+                            Column(modifier = Modifier.weight(0.85f).fillMaxHeight()) {
+                                Text("今日任务（拿快递/退货等）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SubGray)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                TodoPeekList(
+                                    todos = todos,
+                                    compact = true,
+                                    onToggleTodo = onToggleTodo,
+                                    onAddTodoClick = onAddTodoClick,
+                                    modifier = Modifier.fillMaxSize()
                                 )
-                                // 右侧打卡小圆圈：点击完成并自动涂黑记分板对应时段
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isDone) InkBlack else Color.White)
-                                        .border(2.2.dp, if (isDone) InkBlack else Color(0xFF9E9EA8), CircleShape)
-                                        .clickable { onToggleEventDone(ev) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isDone) {
-                                        Text("✓", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
-                                    }
-                                }
                             }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("今日日程（排程）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SubGray)
+                            SchedulePeekList(
+                                events = events,
+                                activeTaskId = activeTaskId,
+                                completedEventIds = completedEventIds,
+                                timeFmt = timeFmt,
+                                listState = scheduleListState,
+                                compact = true,
+                                onToggleEventDone = onToggleEventDone,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                            Text("今日任务（拿快递/退货等）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SubGray)
+                            TodoPeekList(
+                                todos = todos,
+                                compact = true,
+                                onToggleTodo = onToggleTodo,
+                                onAddTodoClick = onAddTodoClick,
+                                modifier = Modifier.weight(0.9f).fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SchedulePeekList(
+    events: List<CalendarTask>,
+    activeTaskId: String,
+    completedEventIds: Set<String>,
+    timeFmt: SimpleDateFormat,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    compact: Boolean,
+    onToggleEventDone: (CalendarTask) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (events.isEmpty()) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            Text("今天暂无日历日程", fontSize = 16.sp, color = SubGray, fontWeight = FontWeight.Medium)
+        }
+    } else {
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = modifier
+        ) {
+            items(events, key = { it.id }) { ev ->
+                val s = timeFmt.format(Date(ev.startMillis))
+                val e = timeFmt.format(Date(ev.endMillis))
+                val now = System.currentTimeMillis()
+                val isNow = ev.id == activeTaskId || (now in ev.startMillis until ev.endMillis)
+                val isDone = ev.id in completedEventIds
+                val isPast = ev.endMillis <= now && !isNow
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            when {
+                                isNow -> Color(0xFFECE7FF)
+                                isDone -> Color(0xFFF3F3F5)
+                                else -> Color.White
+                            }
+                        )
+                        .border(
+                            width = if (isNow) 2.dp else 1.dp,
+                            color = if (isNow) Color(0xFF7B61FF) else Color(0xFFE4E2DC),
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 10.dp else 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "$s-$e",
+                            fontSize = if (compact) 15.sp else 20.sp,
+                            fontWeight = FontWeight.Black,
+                            color = when {
+                                isNow -> Color(0xFF6D52E8)
+                                isDone || isPast -> SubGray
+                                else -> InkBlack
+                            }
+                        )
+                        Text(
+                            text = ev.title,
+                            fontSize = if (compact) 15.sp else 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDone || isPast) SubGray else InkBlack,
+                            textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!compact) {
+                            Text(
+                                text = when {
+                                    isNow -> "进行中 · ${ev.durationMinutes}分"
+                                    isDone -> "已完成"
+                                    isPast -> "已过"
+                                    else -> "${ev.durationMinutes}分"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isNow) Color(0xFF6D52E8) else SubGray
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(if (compact) 28.dp else 32.dp)
+                                .clip(CircleShape)
+                                .background(if (isDone) InkBlack else Color.White)
+                                .border(2.dp, if (isDone) InkBlack else Color(0xFF9E9EA8), CircleShape)
+                                .clickable { onToggleEventDone(ev) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isDone) {
+                                Text("✓", color = Color.White, fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodoPeekList(
+    todos: List<TodoItem>,
+    compact: Boolean,
+    onToggleTodo: (String) -> Unit,
+    onAddTodoClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (todos.isEmpty()) {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White)
+                .border(1.dp, Color(0xFFE4E2DC), RoundedCornerShape(16.dp))
+                .clickable(onClick = onAddTodoClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "暂无今日任务
+点「+ 加任务」添加拿快递、退货等事项",
+                fontSize = 14.sp,
+                color = SubGray,
+                textAlign = TextAlign.Center
+            )
+        }
+    } else {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = modifier
+        ) {
+            items(todos, key = { it.id }) { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (item.done) Color(0xFFF3F3F5) else Color.White)
+                        .border(1.dp, Color(0xFFE4E2DC), RoundedCornerShape(16.dp))
+                        .clickable { onToggleTodo(item.id) }
+                        .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 10.dp else 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            fontSize = if (compact) 15.sp else 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (item.done) SubGray else InkBlack,
+                            textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(if (compact) 28.dp else 32.dp)
+                            .clip(CircleShape)
+                            .background(if (item.done) Color(0xFF1B8A4B) else Color.White)
+                            .border(2.dp, if (item.done) Color(0xFF1B8A4B) else Color(0xFF9E9EA8), CircleShape)
+                            .clickable { onToggleTodo(item.id) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (item.done) {
+                            Text("✓", color = Color.White, fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.Black)
                         }
                     }
                 }

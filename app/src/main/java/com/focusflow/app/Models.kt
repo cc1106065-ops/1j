@@ -58,7 +58,9 @@ enum class TouchAction(val title: String, val desc: String) {
     PLAY_CHIME("播放清脆专注提示音", "发出一声柔和冥想钵叮咚声"),
     TOGGLE_VOICE("开关离线语音控制", "开启/关闭内置离线中文语音监听"),
     SHOW_SCHEDULE_20S("查看今日全部日程（可调时长）", "弹出今日全部日程并可打勾联动记分板"),
-    TOGGLE_TICK("开关钟表滴答声", "开启/关闭当前所选钟表秒针滴答声")
+    TOGGLE_TICK("开关钟表滴答声", "开启/关闭当前所选钟表秒针滴答声"),
+    SHOW_TASKS_PEEK("查看今日任务（待办清单）", "弹出拿快递/退货等今日任务浮层，可勾选与新增"),
+    SHOW_SCHEDULE_AND_TASKS("查看今日日程与任务（同屏）", "同时展示今日日程与今日任务，横屏左右双栏一目了然")
 }
 
 data class FocusSettings(
@@ -75,6 +77,7 @@ data class FocusSettings(
     val brightLowHour: Int = 21, // 晚上几点自动最低亮度 (0..23)
     val voiceEnabled: Boolean = false, // 语音控制开关
     val useChinaMirror: Boolean = true,
+    val autoCheckUpdateEnabled: Boolean = true, // 每 10 秒自动检测新版本并自动下载安装
     // 振动提醒自定义参数
     val vibrateOnFinish: Boolean = true, // 倒计时/任务结束时振动
     val vibrateOnStart: Boolean = true, // 下一个任务开始时振动

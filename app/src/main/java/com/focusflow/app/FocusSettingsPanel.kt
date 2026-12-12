@@ -52,6 +52,7 @@ fun loadFocusSettings(context: Context): FocusSettings {
         brightLowHour = p.getInt("set_bright_low_h", 21).coerceIn(0, 23),
         voiceEnabled = p.getBoolean("set_voice_on", false),
         useChinaMirror = p.getBoolean("set_china_mirror", true),
+        autoCheckUpdateEnabled = p.getBoolean("set_auto_upd", true),
         schedulePeekDurationSec = p.getInt("set_sched_peek_sec", 20),
         showMotionStatusLight = p.getBoolean("set_show_light", true),
         vibrateOnFinish = p.getBoolean("set_vib_finish", true),
@@ -80,6 +81,7 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_bright_low_h", s.brightLowHour)
         .putBoolean("set_voice_on", s.voiceEnabled)
         .putBoolean("set_china_mirror", s.useChinaMirror)
+        .putBoolean("set_auto_upd", s.autoCheckUpdateEnabled)
         .putInt("set_sched_peek_sec", s.schedulePeekDurationSec)
         .putBoolean("set_show_light", s.showMotionStatusLight)
         .putBoolean("set_vib_finish", s.vibrateOnFinish)
@@ -367,7 +369,7 @@ private fun MotionAndVoiceSection(
             )
         }
         Text(
-            text = "已扩充海量自然同义口令：说「今日日程/日程/任务/今日所有任务/安排/计划」看日程；说「下一页/换规格/下一个规格/换菜单/换样式/下一套」切界面；说「打开滴答/关闭滴答/换滴答」控钟表声；说「记分板/深度工作」「播放/暂停/下一个」「阿尔法波/暗噪音/伽马波」「纯黑/亮一点/同步」均可触发！",
+            text = "精简高频口令（识别更准）：播放/继续/暂停/静音/下一个；今日日程/今日任务/日程和任务/记分板；下一页/换规格/换菜单；打开滴答/关闭滴答；纯黑/亮一点/同步日历/返回",
             fontSize = 11.sp,
             color = PanelSub
         )
@@ -459,7 +461,7 @@ private fun MotionAndVoiceSection(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text("今日日程预览显示时长", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+        Text("日程 / 任务浮层显示时长", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
         Text("触发「查看今日全部日程」后的自动关闭时间，选「不自动关闭」则常驻", fontSize = 11.sp, color = PanelSub)
         Row(
             modifier = Modifier
@@ -497,7 +499,7 @@ private fun MotionAndVoiceSection(
     val upTitle = TouchAction.entries[settings.pokeUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
     val downTitle = TouchAction.entries[settings.pokeDownActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
 
-    Text("选择方向并单独设置触发动作（13 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+    Text("选择方向并单独设置触发动作（15 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -715,6 +717,21 @@ private fun SystemUpdateSection(
             ) {
                 Text(if (checking) "检查中…" else "检查更新", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Medium)
             }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("每 10 秒实时检测新版本并自动下载安装", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("发现新版本自动后台下载，完成后自动弹出安装界面", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.autoCheckUpdateEnabled,
+                onCheckedChange = { onChange(settings.copy(autoCheckUpdateEnabled = it)) }
+            )
         }
 
         Row(
