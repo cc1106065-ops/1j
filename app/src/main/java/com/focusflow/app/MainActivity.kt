@@ -590,33 +590,56 @@ fun FocusFlowApp() {
         onDispose { ambientLightMonitor.stop() }
     }
 
-    // 夜间关灯自动播放德尔塔助眠波 (2.5Hz)，重新开灯自动切回之前选择的声景波
+    // Root 90% 充电保护：每 60 秒检查电量并自动控制硬件充电节点（充到 90% 暂停，低于 82% 恢复）
+    var chargeLimitStatus by remember { mutableStateOf("") }
+    LaunchedEffect(rootGranted, focusSettings.rootEnabled, focusSettings.rootChargeLimit90Enabled) {
+        if (!rootGranted || !focusSettings.rootEnabled) {
+            chargeLimitStatus = if (focusSettings.rootChargeLimit90Enabled) "等待 Root 授权后生效" else "充电保护已关闭"
+            return@LaunchedEffect
+        }
+        while (true) {
+            val (_, desc) = RootAutomationHelper.applyChargeLimitPolicy(
+                enableLimit = focusSettings.rootChargeLimit90Enabled,
+                maxPercent = 90,
+                resumePercent = 82
+            )
+            chargeLimitStatus = desc
+            delay(60_000L)
+        }
+    }
+
+    // 关灯助眠三档声景（① 深度睡眠波默认自动开 → ② 屋顶雨声 → ③ 自然雨声；关灯时仅向上戳循环切换）
+    val darkSleepPresets = remember {
+        listOf(
+            FocusSoundPreset.DELTA_2_5HZ,
+            FocusSoundPreset.ROOF_RAIN,
+            FocusSoundPreset.RAIN_DARK
+        )
+    }
     var sleepWaveAutoActive by remember { mutableStateOf(false) }
+    var darkSleepSlot by remember { mutableIntStateOf(0) }
     var preDarkSoundIndex by remember { mutableIntStateOf(focusSettings.soundPresetIndex) }
     var preDarkWasPlaying by remember { mutableStateOf(false) }
     LaunchedEffect(
         ambientLightState.isRoomDark,
-        focusSettings.darkAutoSleepWaveEnabled,
-        focusSettings.brightHighHour,
-        focusSettings.brightLowHour
+        focusSettings.darkAutoSleepWaveEnabled
     ) {
         if (!focusSettings.darkAutoSleepWaveEnabled) {
             sleepWaveAutoActive = false
             return@LaunchedEffect
         }
-        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val isNightHours = !isInHighBrightnessWindow(h, focusSettings.brightHighHour, focusSettings.brightLowHour)
-
-        if (ambientLightState.isRoomDark && isNightHours && !sleepWaveAutoActive) {
+        if (ambientLightState.isRoomDark && !sleepWaveAutoActive) {
             preDarkSoundIndex = focusSettings.soundPresetIndex
             preDarkWasPlaying = FocusSoundEngine.isPlaying.value
             sleepWaveAutoActive = true
-            val deltaIdx = FocusSoundPreset.DELTA_2_5HZ.ordinal
-            updateSettings(focusSettings.copy(soundPresetIndex = deltaIdx))
-            FocusSoundEngine.start(FocusSoundPreset.DELTA_2_5HZ)
-            toastMessage = "检测到关灯 · 自动开启德尔塔助眠波 (2.5Hz)"
+            darkSleepSlot = 0
+            val firstPreset = darkSleepPresets[0]
+            updateSettings(focusSettings.copy(soundPresetIndex = firstPreset.ordinal))
+            FocusSoundEngine.start(firstPreset)
+            toastMessage = "检测到关灯 · 自动开启深度睡眠波（向上戳切换雨声）"
         } else if (!ambientLightState.isRoomDark && sleepWaveAutoActive) {
             sleepWaveAutoActive = false
+            darkSleepSlot = 0
             val restoreIdx = preDarkSoundIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)
             val prevPreset = FocusSoundPreset.entries[restoreIdx]
             updateSettings(focusSettings.copy(soundPresetIndex = restoreIdx))
@@ -629,13 +652,12 @@ fun FocusFlowApp() {
         }
     }
 
-    // 定时 + 夜间光线传感器自动亮度控制（支持夜间轻碰提亮 8 秒）
+    // 纯光线传感器自动亮度控制（已移除 23 点强制压暗，完全以检测开灯/关灯为准）
     LaunchedEffect(
         focusSettings.autoBrightnessEnabled,
         focusSettings.brightHighHour,
         focusSettings.brightLowHour,
         focusSettings.lightSensorNightEnabled,
-        focusSettings.lightSensorEndHour,
         ambientLightState.isRoomDark,
         peekBrightUntilMs
     ) {
@@ -649,17 +671,14 @@ fun FocusFlowApp() {
             }
             if (!focusSettings.autoBrightnessEnabled) {
                 act.setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+            } else if (focusSettings.lightSensorNightEnabled) {
+                // 全天候完全以光线传感器判定开灯/关灯为准（无 23 点强制最低）
+                val targetBrightness = if (ambientLightState.isRoomDark) 0.01f else 1.0f
+                act.setWindowBrightness(targetBrightness)
             } else {
                 val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 val inDayHigh = isInHighBrightnessWindow(h, focusSettings.brightHighHour, focusSettings.brightLowHour)
-                val inLightMonitor = focusSettings.lightSensorNightEnabled &&
-                    isInLightMonitorWindow(h, focusSettings.brightLowHour, focusSettings.lightSensorEndHour)
-                val targetBrightness = when {
-                    inDayHigh -> 1.0f
-                    inLightMonitor -> if (ambientLightState.isRoomDark) 0.01f else 1.0f
-                    else -> 0.01f
-                }
-                act.setWindowBrightness(targetBrightness)
+                act.setWindowBrightness(if (inDayHigh) 1.0f else 0.01f)
             }
             delay(15_000L)
         }
@@ -799,8 +818,34 @@ fun FocusFlowApp() {
 
     // 支架三向轻碰动作回调（往上戳 / 往下戳 / 戳正面边框）
     val onStandTriggeredState = rememberUpdatedState<(PokeDirection) -> Unit> { dir ->
-        if (dir == PokeDirection.CENTER && selectedTab == 2 && showIdleMicroScreen) {
-            idleMicroDismissed = true
+        // 检测到关灯时：仅允许「向上戳」在 3 个助眠声音之间循环切换（深度睡眠波 → 屋顶雨声 → 自然雨声），禁用其他方向误触
+        if (ambientLightState.isRoomDark) {
+            if (dir == PokeDirection.UP) {
+                val nextSlot = (darkSleepSlot + 1) % darkSleepPresets.size
+                darkSleepSlot = nextSlot
+                val nextPreset = darkSleepPresets[nextSlot]
+                updateSettings(focusSettings.copy(soundPresetIndex = nextPreset.ordinal))
+                FocusSoundEngine.start(nextPreset)
+                if (focusSettings.pokeFeedbackVibrate) {
+                    VibrationHelper.vibrateCustom(
+                        context = context,
+                        durationMs = 45,
+                        gapMs = 30,
+                        count = 1,
+                        amplitudePercent = focusSettings.vibrateAmplitude
+                    )
+                }
+                val label = when (nextSlot) {
+                    0 -> "深度睡眠波"
+                    1 -> "屋顶雨声"
+                    else -> "自然雨声"
+                }
+                toastMessage = "关灯助眠 (${nextSlot + 1}/3)：$label"
+            }
+            return@rememberUpdatedState
+        }
+        if (dir == PokeDirection.CENTER && selectedTab == 2 && isIdleClockMode) {
+            idleMicroDismissed = !idleMicroDismissed
             if (focusSettings.pokeFeedbackVibrate) {
                 VibrationHelper.vibrateCustom(
                     context = context,
@@ -810,7 +855,7 @@ fun FocusFlowApp() {
                     amplitudePercent = focusSettings.vibrateAmplitude
                 )
             }
-            toastMessage = "已切回普通时间界面"
+            toastMessage = if (idleMicroDismissed) "已切回普通时间界面" else "已进入喝水微行动界面"
             return@rememberUpdatedState
         }
         val actionIdx = when (dir) {
@@ -1248,8 +1293,30 @@ fun FocusFlowApp() {
                 onReturnAuto = {
                     FocusTimerService.sendAction(context, FocusTimerService.ACTION_RETURN_AUTO)
                 },
-                onExtendTenMin = { title, taskId ->
-                    FocusTimerService.extendTenMinutes(context, title, taskId)
+                onExtendMinutes = { title, taskId, minutes ->
+                    FocusTimerService.extendMinutes(context, title, taskId, minutes)
+                    toastMessage = "已延迟 +${minutes} 分钟继续专注"
+                },
+                onCompleteTaskFromBanner = { prompt ->
+                    val matchedEv = calendarEvents.firstOrNull { it.id == prompt.taskId }
+                    val (nextRecords, _) = DeepWorkStore.markTaskDoneFromBanner(
+                        records = deepWorkRecords,
+                        taskId = prompt.taskId,
+                        taskTitle = prompt.taskTitle,
+                        matchedEvent = matchedEv
+                    )
+                    deepWorkRecords = nextRecords
+                    DeepWorkStore.saveAll(context, nextRecords)
+                    TimerRepository.dismissFinishPrompt()
+                    if (timerState.isManualMode && (timerState.isOvertime || timerState.remainingSeconds <= 0)) {
+                        FocusTimerService.sendAction(context, FocusTimerService.ACTION_RETURN_AUTO)
+                    }
+                    val isFit = DeepWorkStore.isFitnessTitle(prompt.taskTitle)
+                    toastMessage = if (isFit) {
+                        "已完成「${prompt.taskTitle}」，已标红计入健身记录"
+                    } else {
+                        "已完成「${prompt.taskTitle}」，已计入今日记分板"
+                    }
                 },
                 onPauseManual = {
                     FocusTimerService.sendAction(context, FocusTimerService.ACTION_PAUSE_MANUAL)
@@ -1294,6 +1361,11 @@ fun FocusFlowApp() {
                 },
                 onReopenIdleMicro = {
                     idleMicroDismissed = false
+                },
+                onCycleIdleMicroStyle = {
+                    val nextStyle = (focusSettings.idleMicroStyleIndex + 1) % IdleMicroThemes.size
+                    updateSettings(focusSettings.copy(idleMicroStyleIndex = nextStyle))
+                    toastMessage = "已切换空档皮肤：${IdleMicroThemes[nextStyle].name}"
                 }
             )
         }
@@ -1395,6 +1467,7 @@ fun FocusFlowApp() {
                 voiceStatus = voiceStatus,
                 airWaveStatus = airWaveStatus,
                 ambientLightState = ambientLightState,
+                chargeLimitStatus = chargeLimitStatus,
                 latestRelease = latestRelease,
                 onReleaseFound = { latestRelease = it },
                 onChange = updateSettings,
@@ -1863,7 +1936,8 @@ fun FocusScreen(
     weatherText: String = "",
     onStartTaskEarly: (QueuedTask) -> Unit,
     onReturnAuto: () -> Unit,
-    onExtendTenMin: (String, String) -> Unit = { _, _ -> },
+    onExtendMinutes: (String, String, Int) -> Unit = { _, _, _ -> },
+    onCompleteTaskFromBanner: (FinishExtendPrompt) -> Unit = {},
     onPauseManual: () -> Unit = {},
     onResumeManual: () -> Unit = {},
     onSkipPomodoroBreak: () -> Unit = {},
@@ -1874,7 +1948,8 @@ fun FocusScreen(
     onIdleMicroCheckIn: (IdleMicroActionItem) -> Unit = {},
     onIdleMicroDecrement: (IdleMicroActionItem) -> Unit = {},
     onDismissIdleMicro: () -> Unit = {},
-    onReopenIdleMicro: () -> Unit = {}
+    onReopenIdleMicro: () -> Unit = {},
+    onCycleIdleMicroStyle: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE) }
@@ -2030,7 +2105,8 @@ fun FocusScreen(
                 bottomPadding = bottomPadding,
                 onCheckIn = onIdleMicroCheckIn,
                 onDecrement = onIdleMicroDecrement,
-                onDismissToClock = onDismissIdleMicro
+                onDismissToClock = onDismissIdleMicro,
+                onCycleStyle = onCycleIdleMicroStyle
             )
         } else {
         VerticalPager(
@@ -2185,29 +2261,10 @@ fun FocusScreen(
                 }
             }
         }
-            if (isIdleClockMode && !showIdleMicroScreen) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .windowInsetsPadding(WindowInsets.displayCutout)
-                        .padding(start = 16.dp, bottom = bottomPadding + 12.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x28000000))
-                        .clickable(onClick = onReopenIdleMicro)
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                ) {
-                    val total = idleMicroCounts.values.sum()
-                    Text(
-                        text = if (total > 0) "空档微行动 · 今日$total" else "空档微行动",
-                        color = currentStyleMeta.badgeFg.copy(alpha = 0.85f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
+
         } // end else (not pomodoro break / idle micro)
 
-        // 顶部居中：专注结束「再续 10 分钟」悬浮小条（默认 15 秒自动收起不挡屏，设置可调时长）
+        // 顶部居中：专注结束悬浮操作卡（多档延迟 +5/+10/+15 分钟 + 下方「完成此任务」计入记分板，同时间自动收起）
         AnimatedVisibility(
             visible = finishPrompt != null && finishExtendBannerSec > 0 && bannerRemainSec > 0,
             enter = fadeIn() + slideInVertically { -it },
@@ -2215,60 +2272,98 @@ fun FocusScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                .padding(top = 10.dp, start = 14.dp, end = 14.dp)
         ) {
             val prompt = finishPrompt
             if (prompt != null) {
-                Row(
+                val isFit = DeepWorkStore.isFitnessTitle(prompt.taskTitle)
+                Column(
                     modifier = Modifier
-                        .shadow(12.dp, RoundedCornerShape(50))
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xF0181A20))
-                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(50))
-                        .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .widthIn(min = 280.dp, max = if (isLandscape) 430.dp else 340.dp)
+                        .shadow(14.dp, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xF2181A20))
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.widthIn(max = if (isLandscape) 260.dp else 170.dp)) {
-                        Text(
-                            text = if (prompt.isFromPomodoroWork) "本轮完成 · 已进入休息" else "专注到点 · ${prompt.taskTitle}",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${bannerRemainSec}秒后自动收起",
-                            color = Color(0xFFB0B6C6),
-                            fontSize = 11.sp
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (prompt.isFromPomodoroWork) "本轮完成 · ${prompt.taskTitle}" else "专注到点 · ${prompt.taskTitle}",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${bannerRemainSec}秒后自动收起",
+                                color = Color(0xFFB0B6C6),
+                                fontSize = 10.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x26FFFFFF))
+                                .clickable { TimerRepository.dismissFinishPrompt() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("×", color = Color(0xFFD0D5E2), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
+
+                    // 第一排：需要延迟？多档可选（5分钟 / 10分钟 / 15分钟），延迟完到点会再次弹出
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("延迟：", color = Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        listOf(5, 10, 15).forEach { mins ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color(0xFFF59E0B))
+                                    .clickable {
+                                        onExtendMinutes(prompt.taskTitle, prompt.taskId, mins)
+                                    }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "+${mins}分钟",
+                                    color = Color(0xFF1A1404),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    // 第二排：算不算记分板 —— 「完成此任务」（带健身字样自动标红不计专注度）
                     Box(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .clip(RoundedCornerShape(50))
-                            .background(Color(0xFFF59E0B))
-                            .clickable {
-                                onExtendTenMin(prompt.taskTitle, prompt.taskId)
-                            }
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .background(if (isFit) Color(0xFFD93025) else Color(0xFF10B981))
+                            .clickable { onCompleteTaskFromBanner(prompt) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (prompt.isFromPomodoroWork) "还没写完 +10分" else "+10 分钟续杯",
-                            color = Color(0xFF1A1404),
+                            text = if (isFit) "完成此任务（健身标红记录）" else "完成此任务（计入记分板）",
+                            color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x26FFFFFF))
-                            .clickable { TimerRepository.dismissFinishPrompt() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("×", color = Color(0xFFD0D5E2), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -2469,6 +2564,12 @@ private fun buildDisplayData(
 
     // 今天没有任何日程，或当前时刻没有正在进行的日程（且未左右滑动预览其他日程）时：纯显示当前时间
     if (queue.isEmpty() || scheduleIdx !in queue.indices || (!timerState.isRunning && scheduleIdx == targetIndex)) {
+        val nextUpcoming = queue.firstOrNull { it.startMillis > syncedNowMs }
+        val nextTaskLine = if (nextUpcoming != null) {
+            "下一个：${nextUpcoming.title} · ${nextUpcoming.timeRange}"
+        } else {
+            ""
+        }
         return FocusDisplayData(
             title = "",
             timeRangeLine = "",
@@ -2484,7 +2585,8 @@ private fun buildDisplayData(
             greeting = ambientMeta.greeting,
             dateLine = ambientMeta.dateLine,
             weekLunarLine = ambientMeta.weekLunarLine,
-            weatherText = weatherText
+            weatherText = weatherText,
+            nextTaskLine = nextTaskLine
         )
     }
 

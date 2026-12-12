@@ -331,6 +331,56 @@ object DeepWorkStore {
         updated[dateKey] = cur.copy(milestone = milestone.trim())
         return updated
     }
+
+    /**
+     * 倒计时结束弹窗点击「完成此任务」时调用：
+     * 若匹配到今日日历日程则按该日程时间段写入；否则按当前小时写入，带「健身」自动标红不计专注度。
+     */
+    fun markTaskDoneFromBanner(
+        records: Map<String, DeepWorkDayRecord>,
+        taskId: String,
+        taskTitle: String,
+        matchedEvent: CalendarTask?
+    ): Pair<Map<String, DeepWorkDayRecord>, Boolean> {
+        if (matchedEvent != null) {
+            val cur = records[todayKey()]
+            if (cur != null && matchedEvent.id in cur.completedEventIds) {
+                return records to true // 已经标记过，保持完成状态不撤销
+            }
+            return toggleEventCompleted(records, matchedEvent)
+        }
+        val dateKey = todayKey()
+        val cur = records[dateKey] ?: DeepWorkDayRecord(dateKey)
+        val cleanTitle = taskTitle.trim().ifBlank { "专注任务" }
+        val isFit = isFitnessTitle(cleanTitle)
+        val cal = Calendar.getInstance()
+        val curHour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(8, 22)
+        val timeRange = hmFmt.format(cal.time)
+        val entryId = taskId.ifBlank { "done_${System.currentTimeMillis()}" }
+
+        val nextFocusHours = if (isFit) cur.completedHours - curHour else cur.completedHours + curHour
+        val nextFitnessHours = if (isFit) cur.fitnessHours + curHour else cur.fitnessHours - curHour
+        val nextEvents = cur.completedEventIds + entryId
+        val nextLogs = cur.completedLogs.filterNot { it.id == entryId } + DeepWorkLogEntry(
+            id = entryId,
+            title = cleanTitle,
+            timeRange = timeRange,
+            isFitness = isFit
+        )
+        val nextLabels = cur.hourLabels.toMutableMap().apply { put(curHour, cleanTitle) }
+        val nextMilestone = buildMilestoneFromLogs(nextLogs, cur.milestone)
+
+        val updated = records.toMutableMap()
+        updated[dateKey] = cur.copy(
+            completedHours = nextFocusHours,
+            fitnessHours = nextFitnessHours,
+            completedEventIds = nextEvents,
+            completedLogs = nextLogs,
+            hourLabels = nextLabels,
+            milestone = nextMilestone
+        )
+        return updated to true
+    }
 }
 
 private val BoardBg = Color(0xFFFDFBF7)

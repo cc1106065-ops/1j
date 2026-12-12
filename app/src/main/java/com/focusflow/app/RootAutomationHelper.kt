@@ -94,12 +94,61 @@ object RootAutomationHelper {
         ok
     }
 
+    /**
+     * Root 90% 充电保护（防 24 小时插电鼓包）：
+     * - 电量 >= maxPercent (90%)：自动暂停充电节点（仅外接供电不继续充）
+     * - 电量 <= resumePercent (82%) 或关闭保护开关：恢复正常充电
+     * 返回 Pair(当前电量%, 中文状态描述)
+     */
+    suspend fun applyChargeLimitPolicy(
+        enableLimit: Boolean,
+        maxPercent: Int = 90,
+        resumePercent: Int = 82
+    ): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val cmd = buildString {
+            append("CAP=\$(cat /sys/class/power_supply/battery/capacity 2>/dev/null | tr -dc '0-9'); ")
+            append("if [ -z \"\$CAP\" ]; then echo 'ERR:NO_CAP'; exit 0; fi; ")
+            append("set_chg() { ")
+            append("  EN=\$1; ")
+            append("  for f in /sys/class/power_supply/battery/mmi_charging_enable /sys/class/power_supply/battery/charging_enabled /sys/class/power_supply/battery/battery_charging_enabled /sys/devices/platform/battery/ChargerControl; do ")
+            append("    if [ -w \"\$f\" ]; then echo \"\$EN\" > \"\$f\" 2>/dev/null; fi; ")
+            append("  done; ")
+            append("  if [ -w /sys/class/power_supply/battery/input_suspend ]; then ")
+            append("    if [ \"\$EN\" = '0' ]; then echo 1 > /sys/class/power_supply/battery/input_suspend 2>/dev/null; else echo 0 > /sys/class/power_supply/battery/input_suspend 2>/dev/null; fi; ")
+            append("  fi; ")
+            append("  if [ -w /proc/mtk_battery_cmd/current_cmd ]; then ")
+            append("    if [ \"\$EN\" = '0' ]; then echo '0 1' > /proc/mtk_battery_cmd/current_cmd 2>/dev/null; else echo '0 0' > /proc/mtk_battery_cmd/current_cmd 2>/dev/null; fi; ")
+            append("  fi; ")
+            append("}; ")
+            if (!enableLimit) {
+                append("set_chg 1; echo \"OK:\$CAP:OFF\"")
+            } else {
+                append("if [ \"\$CAP\" -ge $maxPercent ]; then set_chg 0; echo \"OK:\$CAP:PAUSED\"; ")
+                append("elif [ \"\$CAP\" -le $resumePercent ]; then set_chg 1; echo \"OK:\$CAP:CHARGING\"; ")
+                append("else echo \"OK:\$CAP:HOLD\"; fi")
+            }
+        }
+        val (ok, out) = runRootCommand(cmd, timeoutSec = 6L)
+        if (!ok || !out.contains("OK:")) {
+            return@withContext Pair(-1, "未读取到电池节点（需 Root 权限）")
+        }
+        val line = out.lineSequence().lastOrNull { it.startsWith("OK:") } ?: return@withContext Pair(-1, "状态解析失败")
+        val parts = line.split(":")
+        val cap = parts.getOrNull(1)?.toIntOrNull() ?: -1
+        val state = parts.getOrNull(2) ?: "HOLD"
+        val desc = when (state) {
+            "PAUSED" -> "当前电量 ${cap}% · 已达 ${maxPercent}% 暂停充电保护电池"
+            "CHARGING" -> "当前电量 ${cap}% · 低于 ${resumePercent}% 恢复补电中"
+            "OFF" -> "当前电量 ${cap}% · 充电保护已关闭（正常充电）"
+            else -> "当前电量 ${cap}% · 处于安全区间（${resumePercent}%–${maxPercent}%）"
+        }
+        Pair(cap, desc)
+    }
+
     suspend fun forceRefreshGoogleCalendar(context: Context, useRoot: Boolean) {
-        // 1. 触发 Android 系统级日历云端同步（支持所有谷歌账号）
         withContext(Dispatchers.IO) {
             CalendarHelper.requestSystemSync(context)
         }
-        // 2. 若已获 Root，执行三联极速同步：关 Doze 休眠 + 刷新 GMS 心跳 + 以 su 2000 (shell) 强制立即执行排队的日历同步 Job
         if (useRoot) {
             val cmd = buildString {
                 if (!dozeWhitelistedOnce) {
@@ -116,7 +165,6 @@ object RootAutomationHelper {
             }
             runRootCommand(cmd, timeoutSec = 10L)
         }
-        // 3. 立即刷新专注时钟本地日程队列
         withContext(Dispatchers.Main) {
             FocusTimerService.requestRefresh(context)
         }
@@ -125,7 +173,6 @@ object RootAutomationHelper {
     suspend fun silentInstallApkAndRelaunch(apkFile: File): Boolean = withContext(Dispatchers.IO) {
         if (!apkFile.exists() || apkFile.length() <= 0L) return@withContext false
         val safePath = apkFile.absolutePath.replace("\"", "")
-        // 写入独立脚本并用 setsid 脱离旧 App cgroup，避免覆盖安装瞬间被杀导致无法自动跳回专注时钟
         val launchCmd = buildString {
             append("cp -f \"$safePath\" /data/local/tmp/focusflow_ota.apk && chmod 644 /data/local/tmp/focusflow_ota.apk; ")
             append("cat << 'OTA_EOF' > /data/local/tmp/focus_ota_install.sh\n")
@@ -154,7 +201,6 @@ object RootAutomationHelper {
         if (!findOk || targetPath.isNullOrBlank()) {
             return@withContext Pair(false, "未检测到 99 加速脚本，请先安装自动加速模块")
         }
-        // 使用 setsid 脱离专注进程组，防止脚本内 force-stop 专注时把自己也杀掉
         val (ok, msg) = runRootCommand(
             "(setsid sh \"$targetPath\" --manual >/data/local/tmp/focus_vpn.log 2>&1 < /dev/null &) || (nohup sh \"$targetPath\" --manual >/data/local/tmp/focus_vpn.log 2>&1 < /dev/null &)",
             timeoutSec = 8L

@@ -40,6 +40,350 @@ data class IdleMicroActionItem(
     val softBgColor: Color
 )
 
+data class IdleMicroTheme(
+    val name: String,
+    val isLight: Boolean,
+    val bgBrushColors: List<Color>,
+    val clockMainColor: Color,
+    val clockSecColor: Color,
+    val metaTextColor: Color,
+    val statCardBg: Color,
+    val statCardBorder: Color,
+    val statTitleColor: Color,
+    val statSubColor: Color,
+    val panelBg: Color,
+    val panelBorder: Color,
+    val panelHeaderColor: Color,
+    val rowBg: Color,
+    val rowDoneBg: Color,
+    val rowBorder: Color,
+    val rowDoneBorder: Color,
+    val rowTitleColor: Color,
+    val rowDurationColor: Color,
+    val progressTrackColor: Color,
+    val progressGradColors: List<Color>,
+    val badgeBg: Color,
+    val badgeText: Color,
+    val doneAccent: Color,
+    val doneCheckInk: Color,
+    val pillBg: Color,
+    val pillBorder: Color,
+    val pillText: Color
+)
+
+val IdleMicroThemes: List<IdleMicroTheme> = listOf(
+    // 1. 极简纯白卡片风（默认）
+    IdleMicroTheme(
+        name = "1. 极简纯白",
+        isLight = true,
+        bgBrushColors = listOf(Color(0xFFFFFFFF), Color(0xFFF8FAFC)),
+        clockMainColor = Color(0xFF111827),
+        clockSecColor = Color(0xFF2563EB),
+        metaTextColor = Color(0xFF6B7280),
+        statCardBg = Color(0xFFF8FAFC),
+        statCardBorder = Color(0xFFE5E7EB),
+        statTitleColor = Color(0xFF111827),
+        statSubColor = Color(0xFF4B5563),
+        panelBg = Color(0xFFFFFFFF),
+        panelBorder = Color(0xFFE5E7EB),
+        panelHeaderColor = Color(0xFF111827),
+        rowBg = Color(0xFFF9FAFB),
+        rowDoneBg = Color(0xFFECFDF5),
+        rowBorder = Color(0xFFE5E7EB),
+        rowDoneBorder = Color(0xFF6EE7B7),
+        rowTitleColor = Color(0xFF111827),
+        rowDurationColor = Color(0xFF6B7280),
+        progressTrackColor = Color(0xFFE5E7EB),
+        progressGradColors = listOf(Color(0xFF2563EB), Color(0xFF10B981)),
+        badgeBg = Color(0xFF10B981),
+        badgeText = Color(0xFFFFFFFF),
+        doneAccent = Color(0xFF10B981),
+        doneCheckInk = Color(0xFFFFFFFF),
+        pillBg = Color(0xFFF3F4F6),
+        pillBorder = Color(0xFFD1D5DB),
+        pillText = Color(0xFF4B5563)
+    ),
+    // 2. 奶油纸张手账风
+    IdleMicroTheme(
+        name = "2. 奶油手账白",
+        isLight = true,
+        bgBrushColors = listOf(Color(0xFFFDFBF7), Color(0xFFF7F2E7)),
+        clockMainColor = Color(0xFF2C241E),
+        clockSecColor = Color(0xFFD97706),
+        metaTextColor = Color(0xFF786B5D),
+        statCardBg = Color(0xFFFFFFFF),
+        statCardBorder = Color(0xFFE8DFCE),
+        statTitleColor = Color(0xFF2C241E),
+        statSubColor = Color(0xFF6B5D4F),
+        panelBg = Color(0xFFFFFEFA),
+        panelBorder = Color(0xFFE6DCC8),
+        panelHeaderColor = Color(0xFF2C241E),
+        rowBg = Color(0xFFFBF7EE),
+        rowDoneBg = Color(0xFFEEF7F0),
+        rowBorder = Color(0xFFEADFC9),
+        rowDoneBorder = Color(0xFF86EFAC),
+        rowTitleColor = Color(0xFF2C241E),
+        rowDurationColor = Color(0xFF8A7A68),
+        progressTrackColor = Color(0xFFE8DFCE),
+        progressGradColors = listOf(Color(0xFFF59E0B), Color(0xFF10B981)),
+        badgeBg = Color(0xFFD97706),
+        badgeText = Color(0xFFFFFFFF),
+        doneAccent = Color(0xFF16A34A),
+        doneCheckInk = Color(0xFFFFFFFF),
+        pillBg = Color(0xFFF4EDE0),
+        pillBorder = Color(0xFFE0D4BE),
+        pillText = Color(0xFF6B5D4F)
+    ),
+    // 3. 苹果极昼磨砂白
+    IdleMicroTheme(
+        name = "3. 苹果冰霜白",
+        isLight = true,
+        bgBrushColors = listOf(Color(0xFFF2F5F9), Color(0xFFE9EFF6)),
+        clockMainColor = Color(0xFF0F172A),
+        clockSecColor = Color(0xFF007AFF),
+        metaTextColor = Color(0xFF64748B),
+        statCardBg = Color(0xFFFFFFFF),
+        statCardBorder = Color(0xFFDDE5EE),
+        statTitleColor = Color(0xFF0F172A),
+        statSubColor = Color(0xFF475569),
+        panelBg = Color(0xFFFFFFFF),
+        panelBorder = Color(0xFFD8E1EC),
+        panelHeaderColor = Color(0xFF0F172A),
+        rowBg = Color(0xFFF8FAFC),
+        rowDoneBg = Color(0xFFEFF8FF),
+        rowBorder = Color(0xFFE2E8F0),
+        rowDoneBorder = Color(0xFF60A5FA),
+        rowTitleColor = Color(0xFF0F172A),
+        rowDurationColor = Color(0xFF64748B),
+        progressTrackColor = Color(0xFFE2E8F0),
+        progressGradColors = listOf(Color(0xFF007AFF), Color(0xFF34C759)),
+        badgeBg = Color(0xFF007AFF),
+        badgeText = Color(0xFFFFFFFF),
+        doneAccent = Color(0xFF34C759),
+        doneCheckInk = Color(0xFFFFFFFF),
+        pillBg = Color(0xFFFFFFFF),
+        pillBorder = Color(0xFFCBD5E1),
+        pillText = Color(0xFF475569)
+    ),
+    // 4. 森林薄荷白卡
+    IdleMicroTheme(
+        name = "4. 薄荷护眼白",
+        isLight = true,
+        bgBrushColors = listOf(Color(0xFFF2FAF5), Color(0xFFE6F4EC)),
+        clockMainColor = Color(0xFF133A29),
+        clockSecColor = Color(0xFF059669),
+        metaTextColor = Color(0xFF4B7562),
+        statCardBg = Color(0xFFFFFFFF),
+        statCardBorder = Color(0xFFCDE5D6),
+        statTitleColor = Color(0xFF133A29),
+        statSubColor = Color(0xFF3B6652),
+        panelBg = Color(0xFFFFFFFF),
+        panelBorder = Color(0xFFC8E2D2),
+        panelHeaderColor = Color(0xFF133A29),
+        rowBg = Color(0xFFF6FBF8),
+        rowDoneBg = Color(0xFFDCFCE7),
+        rowBorder = Color(0xFFD7EDE0),
+        rowDoneBorder = Color(0xFF34D399),
+        rowTitleColor = Color(0xFF133A29),
+        rowDurationColor = Color(0xFF56806D),
+        progressTrackColor = Color(0xFFD1EAD9),
+        progressGradColors = listOf(Color(0xFF10B981), Color(0xFF059669)),
+        badgeBg = Color(0xFF059669),
+        badgeText = Color(0xFFFFFFFF),
+        doneAccent = Color(0xFF059669),
+        doneCheckInk = Color(0xFFFFFFFF),
+        pillBg = Color(0xFFE2F3E9),
+        pillBorder = Color(0xFFBEE0CC),
+        pillText = Color(0xFF2D6A4F)
+    ),
+    // 5. 落日暖杏白
+    IdleMicroTheme(
+        name = "5. 暖杏珊瑚白",
+        isLight = true,
+        bgBrushColors = listOf(Color(0xFFFFF8F4), Color(0xFFFEEDE4)),
+        clockMainColor = Color(0xFF3B1E14),
+        clockSecColor = Color(0xFFEA580C),
+        metaTextColor = Color(0xFF8A5D4D),
+        statCardBg = Color(0xFFFFFFFF),
+        statCardBorder = Color(0xFFF7D9C9),
+        statTitleColor = Color(0xFF3B1E14),
+        statSubColor = Color(0xFF7C5142),
+        panelBg = Color(0xFFFFFFFF),
+        panelBorder = Color(0xFFF5D5C4),
+        panelHeaderColor = Color(0xFF3B1E14),
+        rowBg = Color(0xFFFFFAF7),
+        rowDoneBg = Color(0xFFFEF3C7),
+        rowBorder = Color(0xFFF5DDD0),
+        rowDoneBorder = Color(0xFFF59E0B),
+        rowTitleColor = Color(0xFF3B1E14),
+        rowDurationColor = Color(0xFF9A6D5C),
+        progressTrackColor = Color(0xFFF5DDD0),
+        progressGradColors = listOf(Color(0xFFF97316), Color(0xFFEAB308)),
+        badgeBg = Color(0xFFEA580C),
+        badgeText = Color(0xFFFFFFFF),
+        doneAccent = Color(0xFFEA580C),
+        doneCheckInk = Color(0xFFFFFFFF),
+        pillBg = Color(0xFFFEE8DC),
+        pillBorder = Color(0xFFF3C8B2),
+        pillText = Color(0xFF7C4430)
+    ),
+    // 6. 莫兰迪雾霾蓝白
+    IdleMicroTheme(
+        name = "6. 莫兰迪雾蓝",
+        isLight = true,
+        bgBrushColors = listOf(Color(0xFFEDF2F7), Color(0xFFE2E9F0)),
+        clockMainColor = Color(0xFF1E3A5F),
+        clockSecColor = Color(0xFF3B82F6),
+        metaTextColor = Color(0xFF5D728C),
+        statCardBg = Color(0xFFFFFFFF),
+        statCardBorder = Color(0xFFCFD9E4),
+        statTitleColor = Color(0xFF1E3A5F),
+        statSubColor = Color(0xFF4B627D),
+        panelBg = Color(0xFFFFFFFF),
+        panelBorder = Color(0xFFCBD6E2),
+        panelHeaderColor = Color(0xFF1E3A5F),
+        rowBg = Color(0xFFF5F8FB),
+        rowDoneBg = Color(0xFFE0F2FE),
+        rowBorder = Color(0xFFD7E0EA),
+        rowDoneBorder = Color(0xFF38BDF8),
+        rowTitleColor = Color(0xFF1E3A5F),
+        rowDurationColor = Color(0xFF677B94),
+        progressTrackColor = Color(0xFFD5E0EB),
+        progressGradColors = listOf(Color(0xFF3B82F6), Color(0xFF06B6D4)),
+        badgeBg = Color(0xFF1E3A5F),
+        badgeText = Color(0xFFFFFFFF),
+        doneAccent = Color(0xFF0284C7),
+        doneCheckInk = Color(0xFFFFFFFF),
+        pillBg = Color(0xFFE1E8F0),
+        pillBorder = Color(0xFFC2CEDC),
+        pillText = Color(0xFF334E6F)
+    ),
+    // 7. 深邃极夜微光（经典深蓝黑）
+    IdleMicroTheme(
+        name = "7. 极夜微光",
+        isLight = false,
+        bgBrushColors = listOf(Color(0xFF0E1118), Color(0xFF141925), Color(0xFF0F141E)),
+        clockMainColor = Color(0xFFF8FAFC),
+        clockSecColor = Color(0xFF38BDF8),
+        metaTextColor = Color(0xFF94A3B8),
+        statCardBg = Color(0x1AFFFFFF),
+        statCardBorder = Color(0x26FFFFFF),
+        statTitleColor = Color(0xFFE2E8F0),
+        statSubColor = Color(0xFFCBD5E1),
+        panelBg = Color(0xFF1A2030),
+        panelBorder = Color(0x2AFFFFFF),
+        panelHeaderColor = Color(0xFFF1F5F9),
+        rowBg = Color(0xFF232B3E),
+        rowDoneBg = Color(0xFF1E2D2B),
+        rowBorder = Color(0x1FFFFFFF),
+        rowDoneBorder = Color(0x5510B981),
+        rowTitleColor = Color(0xFFF8FAFC),
+        rowDurationColor = Color(0xFF94A3B8),
+        progressTrackColor = Color(0x26FFFFFF),
+        progressGradColors = listOf(Color(0xFF38BDF8), Color(0xFF10B981)),
+        badgeBg = Color(0xFF10B981),
+        badgeText = Color(0xFF032318),
+        doneAccent = Color(0xFF10B981),
+        doneCheckInk = Color(0xFF032318),
+        pillBg = Color(0x22FFFFFF),
+        pillBorder = Color(0x33FFFFFF),
+        pillText = Color(0xFF94A3B8)
+    ),
+    // 8. OLED 纯黑极简
+    IdleMicroTheme(
+        name = "8. 纯黑省电",
+        isLight = false,
+        bgBrushColors = listOf(Color(0xFF000000), Color(0xFF050505)),
+        clockMainColor = Color(0xFFFFFFFF),
+        clockSecColor = Color(0xFF34D399),
+        metaTextColor = Color(0xFF71717A),
+        statCardBg = Color(0xFF0D0D0F),
+        statCardBorder = Color(0xFF27272A),
+        statTitleColor = Color(0xFFF4F4F5),
+        statSubColor = Color(0xFFA1A1AA),
+        panelBg = Color(0xFF0A0A0C),
+        panelBorder = Color(0xFF27272A),
+        panelHeaderColor = Color(0xFFF4F4F5),
+        rowBg = Color(0xFF141417),
+        rowDoneBg = Color(0xFF0D231B),
+        rowBorder = Color(0xFF27272A),
+        rowDoneBorder = Color(0xFF10B981),
+        rowTitleColor = Color(0xFFFFFFFF),
+        rowDurationColor = Color(0xFF71717A),
+        progressTrackColor = Color(0xFF27272A),
+        progressGradColors = listOf(Color(0xFF10B981), Color(0xFF34D399)),
+        badgeBg = Color(0xFF10B981),
+        badgeText = Color(0xFF022C22),
+        doneAccent = Color(0xFF10B981),
+        doneCheckInk = Color(0xFF022C22),
+        pillBg = Color(0xFF18181B),
+        pillBorder = Color(0xFF27272A),
+        pillText = Color(0xFFA1A1AA)
+    ),
+    // 9. 暗夜琥珀护眼
+    IdleMicroTheme(
+        name = "9. 暗夜琥珀",
+        isLight = false,
+        bgBrushColors = listOf(Color(0xFF16110D), Color(0xFF1F1711)),
+        clockMainColor = Color(0xFFFDE68A),
+        clockSecColor = Color(0xFFF59E0B),
+        metaTextColor = Color(0xFFA89078),
+        statCardBg = Color(0xFF231B14),
+        statCardBorder = Color(0xFF3D2E22),
+        statTitleColor = Color(0xFFFEF3C7),
+        statSubColor = Color(0xFFD6BE9F),
+        panelBg = Color(0xFF201812),
+        panelBorder = Color(0xFF3D2E22),
+        panelHeaderColor = Color(0xFFFEF3C7),
+        rowBg = Color(0xFF2A2018),
+        rowDoneBg = Color(0xFF362917),
+        rowBorder = Color(0xFF423225),
+        rowDoneBorder = Color(0xFFF59E0B),
+        rowTitleColor = Color(0xFFFEF3C7),
+        rowDurationColor = Color(0xFFA89078),
+        progressTrackColor = Color(0xFF3D2E22),
+        progressGradColors = listOf(Color(0xFFF59E0B), Color(0xFFFBBF24)),
+        badgeBg = Color(0xFFF59E0B),
+        badgeText = Color(0xFF1E1305),
+        doneAccent = Color(0xFFF59E0B),
+        doneCheckInk = Color(0xFF1E1305),
+        pillBg = Color(0xFF2B2118),
+        pillBorder = Color(0xFF473729),
+        pillText = Color(0xFFD6BE9F)
+    ),
+    // 10. 赛博霓虹玻璃
+    IdleMicroTheme(
+        name = "10. 赛博霓虹",
+        isLight = false,
+        bgBrushColors = listOf(Color(0xFF100B20), Color(0xFF1A1132)),
+        clockMainColor = Color(0xFFF5F3FF),
+        clockSecColor = Color(0xFF22D3EE),
+        metaTextColor = Color(0xFFA78BFA),
+        statCardBg = Color(0x22A855F7),
+        statCardBorder = Color(0x44C084FC),
+        statTitleColor = Color(0xFFF5F3FF),
+        statSubColor = Color(0xFFDDD6FE),
+        panelBg = Color(0xFF1B1333),
+        panelBorder = Color(0x44A855F7),
+        panelHeaderColor = Color(0xFFF5F3FF),
+        rowBg = Color(0xFF241B42),
+        rowDoneBg = Color(0xFF163042),
+        rowBorder = Color(0x33A855F7),
+        rowDoneBorder = Color(0xFF22D3EE),
+        rowTitleColor = Color(0xFFF5F3FF),
+        rowDurationColor = Color(0xFFA78BFA),
+        progressTrackColor = Color(0x33FFFFFF),
+        progressGradColors = listOf(Color(0xFFA855F7), Color(0xFF22D3EE)),
+        badgeBg = Color(0xFF22D3EE),
+        badgeText = Color(0xFF082F49),
+        doneAccent = Color(0xFF22D3EE),
+        doneCheckInk = Color(0xFF082F49),
+        pillBg = Color(0x28A855F7),
+        pillBorder = Color(0x55C084FC),
+        pillText = Color(0xFFDDD6FE)
+    )
+)
+
 val DefaultIdleMicroActions: List<IdleMicroActionItem> = listOf(
     IdleMicroActionItem(
         id = "drink_water",
@@ -124,6 +468,7 @@ object IdleMicroActionStore {
 
 @Composable
 fun IdleMicroActionScreen(
+    styleIndex: Int = 0,
     clockH: String,
     clockM: String,
     clockS: String,
@@ -134,8 +479,10 @@ fun IdleMicroActionScreen(
     bottomPadding: Dp,
     onCheckIn: (IdleMicroActionItem) -> Unit,
     onDecrement: (IdleMicroActionItem) -> Unit,
-    onDismissToClock: () -> Unit
+    onDismissToClock: () -> Unit,
+    onCycleStyle: () -> Unit = {}
 ) {
+    val theme = IdleMicroThemes[styleIndex.coerceIn(0, IdleMicroThemes.lastIndex)]
     val totalChecks = counts.values.sum()
     val doneCategories = DefaultIdleMicroActions.count { (counts[it.id] ?: 0) > 0 }
     val categoryProgress = (doneCategories.toFloat() / DefaultIdleMicroActions.size.toFloat()).coerceIn(0f, 1f)
@@ -161,15 +508,7 @@ fun IdleMicroActionScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF0E1118),
-                        Color(0xFF141925),
-                        Color(0xFF0F141E)
-                    )
-                )
-            )
+            .background(Brush.linearGradient(colors = theme.bgBrushColors))
             .windowInsetsPadding(WindowInsets.displayCutout)
             .padding(
                 start = if (isLandscape) 24.dp else 18.dp,
@@ -184,7 +523,7 @@ fun IdleMicroActionScreen(
                 horizontalArrangement = Arrangement.spacedBy(22.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 左侧：大时间 + 今日成就能量卡 + 戳刘海切回提示
+                // 左侧：大时间 + 今日战绩卡片 + 切回提示
                 Column(
                     modifier = Modifier
                         .weight(0.46f)
@@ -194,7 +533,7 @@ fun IdleMicroActionScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = metaLine,
-                            color = Color(0xFF94A3B8),
+                            color = theme.metaTextColor,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -206,7 +545,7 @@ fun IdleMicroActionScreen(
                         ) {
                             Text(
                                 text = "$clockH:$clockM",
-                                color = Color(0xFFF8FAFC),
+                                color = theme.clockMainColor,
                                 fontSize = 72.sp,
                                 fontWeight = FontWeight.Black,
                                 letterSpacing = (-1).sp,
@@ -215,7 +554,7 @@ fun IdleMicroActionScreen(
                             )
                             Text(
                                 text = ":$clockS",
-                                color = Color(0xFF38BDF8),
+                                color = theme.clockSecColor,
                                 fontSize = 26.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(bottom = 12.dp),
@@ -230,8 +569,8 @@ fun IdleMicroActionScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0x1AFFFFFF))
-                            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(18.dp))
+                            .background(theme.statCardBg)
+                            .border(1.dp, theme.statCardBorder, RoundedCornerShape(18.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -242,49 +581,44 @@ fun IdleMicroActionScreen(
                         ) {
                             Text(
                                 text = "今日微行动战绩",
-                                color = Color(0xFFE2E8F0),
+                                color = theme.statTitleColor,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (totalChecks > 0) Color(0xFF10B981) else Color(0x33FFFFFF))
+                                    .background(if (totalChecks > 0) theme.badgeBg else theme.progressTrackColor)
                                     .padding(horizontal = 10.dp, vertical = 3.dp)
                             ) {
                                 Text(
                                     text = "已完成 $totalChecks 次",
-                                    color = if (totalChecks > 0) Color(0xFF032318) else Color(0xFFCBD5E1),
+                                    color = if (totalChecks > 0) theme.badgeText else theme.statSubColor,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Black
                                 )
                             }
                         }
 
-                        // 进度条
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(Color(0x26FFFFFF))
+                                .background(theme.progressTrackColor)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(categoryProgress)
                                     .clip(RoundedCornerShape(50))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(Color(0xFF38BDF8), Color(0xFF10B981))
-                                        )
-                                    )
+                                    .background(Brush.horizontalGradient(theme.progressGradColors))
                             )
                         }
 
                         Text(
                             text = summaryText,
-                            color = Color(0xFFCBD5E1),
+                            color = theme.statSubColor,
                             fontSize = 11.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -292,24 +626,23 @@ fun IdleMicroActionScreen(
                         )
                     }
 
-                    // 底部操作提示
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(Color(0x22FFFFFF))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(50))
-                                .clickable(onClick = onDismissToClock)
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .background(theme.pillBg)
+                                .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
+                                .clickable(onClick = onCycleStyle)
+                                .padding(horizontal = 11.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = "戳刘海/正面 · 切回纯时间页",
-                                color = Color(0xFF94A3B8),
+                                text = "换皮肤 ${styleIndex + 1}/${IdleMicroThemes.size}",
+                                color = theme.clockSecColor,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -317,6 +650,7 @@ fun IdleMicroActionScreen(
 
                 // 右侧：悬浮精致 5 项微行动打卡卡片
                 IdleActionCardPanel(
+                    theme = theme,
                     counts = counts,
                     totalChecks = totalChecks,
                     modifier = Modifier
@@ -339,7 +673,7 @@ fun IdleMicroActionScreen(
                 ) {
                     Text(
                         text = metaLine,
-                        color = Color(0xFF94A3B8),
+                        color = theme.metaTextColor,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -347,7 +681,7 @@ fun IdleMicroActionScreen(
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = "$clockH:$clockM",
-                            color = Color(0xFFF8FAFC),
+                            color = theme.clockMainColor,
                             fontSize = 62.sp,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
@@ -355,7 +689,7 @@ fun IdleMicroActionScreen(
                         )
                         Text(
                             text = ":$clockS",
-                            color = Color(0xFF38BDF8),
+                            color = theme.clockSecColor,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(bottom = 10.dp)
@@ -363,7 +697,7 @@ fun IdleMicroActionScreen(
                     }
                     Text(
                         text = summaryText,
-                        color = Color(0xFFCBD5E1),
+                        color = theme.statSubColor,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -371,6 +705,7 @@ fun IdleMicroActionScreen(
                 }
 
                 IdleActionCardPanel(
+                    theme = theme,
                     counts = counts,
                     totalChecks = totalChecks,
                     modifier = Modifier
@@ -380,15 +715,26 @@ fun IdleMicroActionScreen(
                     onDecrement = onDecrement
                 )
 
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x22FFFFFF))
-                        .clickable(onClick = onDismissToClock)
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                Row(
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("戳刘海/正面 · 切回纯时间页", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(theme.pillBg)
+                            .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
+                            .clickable(onClick = onCycleStyle)
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            "换皮肤 ${styleIndex + 1}/${IdleMicroThemes.size}",
+                            color = theme.clockSecColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -397,6 +743,7 @@ fun IdleMicroActionScreen(
 
 @Composable
 private fun IdleActionCardPanel(
+    theme: IdleMicroTheme,
     counts: Map<String, Int>,
     totalChecks: Int,
     modifier: Modifier = Modifier,
@@ -405,10 +752,10 @@ private fun IdleActionCardPanel(
 ) {
     Column(
         modifier = modifier
-            .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Color(0x55000000))
+            .shadow(if (theme.isLight) 10.dp else 16.dp, RoundedCornerShape(24.dp), ambientColor = Color(0x33000000))
             .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF1A2030))
-            .border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(24.dp))
+            .background(theme.panelBg)
+            .border(1.dp, theme.panelBorder, RoundedCornerShape(24.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -419,13 +766,13 @@ private fun IdleActionCardPanel(
         ) {
             Text(
                 text = "空档微行动 · 做完点右侧圆点",
-                color = Color(0xFFF1F5F9),
+                color = theme.panelHeaderColor,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 text = if (totalChecks > 0) "今日 +$totalChecks" else "0 / 5",
-                color = if (totalChecks > 0) Color(0xFF34D399) else Color(0xFF64748B),
+                color = if (totalChecks > 0) theme.doneAccent else theme.metaTextColor,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Black
             )
@@ -440,6 +787,7 @@ private fun IdleActionCardPanel(
             DefaultIdleMicroActions.forEach { item ->
                 val count = counts[item.id] ?: 0
                 IdleActionRow(
+                    theme = theme,
                     item = item,
                     count = count,
                     onCheckIn = { onCheckIn(item) },
@@ -452,6 +800,7 @@ private fun IdleActionCardPanel(
 
 @Composable
 private fun IdleActionRow(
+    theme: IdleMicroTheme,
     item: IdleMicroActionItem,
     count: Int,
     onCheckIn: () -> Unit,
@@ -470,11 +819,11 @@ private fun IdleActionRow(
         label = "dotScale"
     )
     val rowBg by animateColorAsState(
-        targetValue = if (count > 0) Color(0xFF1E2D2B) else Color(0xFF232B3E),
+        targetValue = if (count > 0) theme.rowDoneBg else theme.rowBg,
         label = "rowBg"
     )
     val rowBorder by animateColorAsState(
-        targetValue = if (count > 0) Color(0x5510B981) else Color(0x1FFFFFFF),
+        targetValue = if (count > 0) theme.rowDoneBorder else theme.rowBorder,
         label = "rowBorder"
     )
 
@@ -488,16 +837,14 @@ private fun IdleActionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 左侧精致彩色能量竖条
         Box(
             modifier = Modifier
                 .width(4.dp)
                 .height(26.dp)
                 .clip(RoundedCornerShape(50))
-                .background(if (count > 0) Color(0xFF10B981) else item.accentColor)
+                .background(if (count > 0) theme.doneAccent else item.accentColor)
         )
 
-        // 中间任务名 + 括号时长 + 今日完成次数徽章
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -505,7 +852,7 @@ private fun IdleActionRow(
             ) {
                 Text(
                     text = item.title,
-                    color = Color(0xFFF8FAFC),
+                    color = theme.rowTitleColor,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -513,7 +860,7 @@ private fun IdleActionRow(
                 )
                 Text(
                     text = item.durationLabel,
-                    color = Color(0xFF94A3B8),
+                    color = theme.rowDurationColor,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
@@ -526,13 +873,13 @@ private fun IdleActionRow(
                 ) {
                     Text(
                         text = "今日已完成 $count 次",
-                        color = Color(0xFF34D399),
+                        color = theme.doneAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = "撤销",
-                        color = Color(0xFF64748B),
+                        color = theme.metaTextColor,
                         fontSize = 10.sp,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
@@ -543,16 +890,15 @@ private fun IdleActionRow(
             }
         }
 
-        // 右侧大圆点打卡按钮（点一次 +1，高亮绿勾 + 弹性缩放反馈）
         Box(
             modifier = Modifier
                 .size(32.dp)
                 .scale(dotScale)
                 .clip(CircleShape)
-                .background(if (count > 0) Color(0xFF10B981) else item.softBgColor)
+                .background(if (count > 0) theme.doneAccent else item.softBgColor)
                 .border(
                     width = 2.dp,
-                    color = if (count > 0) Color(0xFF34D399) else item.accentColor,
+                    color = if (count > 0) theme.doneAccent else item.accentColor,
                     shape = CircleShape
                 )
                 .clickable {
@@ -564,7 +910,7 @@ private fun IdleActionRow(
             if (count > 0) {
                 Text(
                     text = "✓",
-                    color = Color(0xFF032318),
+                    color = theme.doneCheckInk,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Black
                 )

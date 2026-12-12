@@ -156,7 +156,8 @@ data class FocusDisplayData(
     val greeting: String = "",
     val dateLine: String = "",
     val weekLunarLine: String = "",
-    val weatherText: String = ""
+    val weatherText: String = "",
+    val nextTaskLine: String = ""
 )
 
 @Composable
@@ -2118,6 +2119,23 @@ private fun PureClockOnlyView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
+        // 顶部居中一行小字：展示下一个任务名称与起止时间（无后续任务时不占位）
+        if (data.nextTaskLine.isNotBlank()) {
+            Text(
+                text = data.nextTaskLine,
+                fontSize = if (data.isLandscape) 18.sp else 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = defaultSub,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+            )
+        }
+
         // 中部超大时钟主体
         Box(
             modifier = Modifier

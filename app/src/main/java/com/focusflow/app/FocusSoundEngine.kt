@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Random
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 
 enum class FocusSoundPreset(
@@ -23,7 +25,7 @@ enum class FocusSoundPreset(
     WHITE_NOISE("白噪音", "噪音系", "全频均匀遮蔽突兀环境杂音"),
     PINK_NOISE("粉红噪音", "噪音系", "高频柔和护耳，适合久坐刷题背书"),
     BROWN_NOISE("棕噪音（暗噪音）", "噪音系", "低沉浑厚，强力压制脑内杂念与焦躁"),
-    RAIN_DARK("深雨暗噪", "噪音系", "夜间细雨微风质感，沉浸式自习氛围"),
+    RAIN_DARK("自然雨声", "噪音系", "真实多层次户外细雨与微风雨滴，自然不刺耳"),
     GREEN_NOISE("绿噪音", "噪音系", "中频自然溪流声，缓解用眼用脑疲劳"),
     BLUE_NOISE("蓝噪音（提神清噪）", "噪音系", "偏高频清爽声场，驱散午后犯困倦意"),
     VIOLET_NOISE("紫噪音（高频屏蔽）", "噪音系", "高频集中，专门盖过空调/车流低频嗡鸣"),
@@ -41,7 +43,8 @@ enum class FocusSoundPreset(
     GAMMA_40HZ("标准伽马波 (40Hz)", "脑波系", "峰值专注波：高强度信息整合与冲刺刷题"),
     THETA_7HZ("高西塔波 (7Hz)", "脑波系", "灵感构思波：发散思维，适合作文与写作"),
     THETA_5HZ("深西塔波 (5Hz)", "脑波系", "课间恢复波：闭目养神 10 分钟快速回血"),
-    DELTA_2_5HZ("德尔塔助眠波 (2.5Hz)", "脑波系", "极慢低频节律，学完晚上配纯黑背景伴眠")
+    DELTA_2_5HZ("德尔塔助眠波 (2.5Hz)", "脑波系", "极慢低频节律，学完晚上配纯黑背景伴眠"),
+    ROOF_RAIN("屋顶雨声", "噪音系", "真实屋檐瓦片雨点敲击 + 室内温暖雨幕与檐沟滴水声")
 }
 
 object FocusSoundEngine {
@@ -219,8 +222,34 @@ object FocusSoundEngine {
             var greenLp = 0.0
             var greenHp = 0.0
             var rainLp = 0.0
-            var oceanLp = 0.0
+            var rainLpR = 0.0
+            var rainHpL = 0.0
+            var rainHpR = 0.0
+            var rainMistLp = 0.0
+            var roofBedLpL = 0.0
+            var roofBedLpR = 0.0
             var swellPhase = 0.0
+            var swellPhase2 = 0.0
+            var oceanLp = 0.0
+
+            // 真实雨滴物理建模共鸣器（自然雨声 3 通道 + 屋顶瓦片敲击 4 通道 + 檐沟水滴 1 通道）
+            val natDropEnv = DoubleArray(3)
+            val natDropPhase = DoubleArray(3)
+            val natDropFreq = DoubleArray(3) { 1000.0 }
+            val natDropDecay = DoubleArray(3) { 0.996 }
+            val natDropPan = DoubleArray(3) { 0.5 }
+
+            val roofDropEnv = DoubleArray(4)
+            val roofDropPhase = DoubleArray(4)
+            val roofDropFreq = DoubleArray(4) { 420.0 }
+            val roofDropDecay = DoubleArray(4) { 0.9965 }
+            val roofDropPan = DoubleArray(4) { 0.5 }
+            val roofClickEnv = DoubleArray(4)
+
+            var eaveEnv = 0.0
+            var eavePhase = 0.0
+            var eaveFreq = 460.0
+            var eavePan = 0.5
 
             // Brainwave oscillator phases (carrier >= 210Hz so even 2018 OPPO A3 speaker plays clearly)
             var phaseL = 0.0
@@ -294,13 +323,101 @@ object FocusSoundEngine {
                             left = s; right = s
                         }
                         FocusSoundPreset.RAIN_DARK -> {
-                            rainLp += 0.065 * (pink - rainLp)
-                            swellPhase += twoPi * 0.11 / SAMPLE_RATE
+                            // 真实自然雨声：立体声去相关雨幕 + 双频自然风势起伏 + 3路随机物理雨滴共鸣
+                            val whiteR = rng.nextDouble() * 2.0 - 1.0
+                            rainLp += 0.11 * (pink - rainLp)
+                            rainLpR += 0.11 * ((pink * 0.55 + whiteR * 0.10) - rainLpR)
+                            rainHpL += 0.008 * (rainLp - rainHpL)
+                            rainHpR += 0.008 * (rainLpR - rainHpR)
+                            rainMistLp += 0.24 * (white * 0.14 - rainMistLp)
+
+                            swellPhase += twoPi * 0.075 / SAMPLE_RATE
+                            swellPhase2 += twoPi * 0.17 / SAMPLE_RATE
                             if (swellPhase > twoPi) swellPhase -= twoPi
-                            val swell = 0.82 + 0.18 * sin(swellPhase)
-                            val drop = if (rng.nextDouble() < 0.0008) (rng.nextDouble() - 0.5) * 0.35 else 0.0
-                            val s = (rainLp * 0.95 + brownOut * 0.25 + drop) * swell * 0.65
-                            left = s; right = s
+                            if (swellPhase2 > twoPi) swellPhase2 -= twoPi
+                            val swell = 0.84 + 0.11 * sin(swellPhase) + 0.05 * sin(swellPhase2)
+
+                            var dropsL = 0.0
+                            var dropsR = 0.0
+                            for (d in 0 until 3) {
+                                if (natDropEnv[d] < 0.002 && rng.nextDouble() < 0.0014) {
+                                    natDropEnv[d] = 0.12 + rng.nextDouble() * 0.20
+                                    natDropFreq[d] = 680.0 + rng.nextDouble() * 1450.0
+                                    natDropDecay[d] = 0.9925 + rng.nextDouble() * 0.0045
+                                    natDropPan[d] = 0.15 + rng.nextDouble() * 0.70
+                                    natDropPhase[d] = 0.0
+                                }
+                                if (natDropEnv[d] >= 0.001) {
+                                    natDropPhase[d] += twoPi * natDropFreq[d] / SAMPLE_RATE
+                                    val sig = sin(natDropPhase[d]) * natDropEnv[d]
+                                    dropsL += sig * (1.0 - natDropPan[d])
+                                    dropsR += sig * natDropPan[d]
+                                    natDropEnv[d] *= natDropDecay[d]
+                                    natDropFreq[d] *= 0.99985
+                                }
+                            }
+
+                            val bedL = (rainLp - rainHpL) * 1.15 + brownOut * 0.18 + rainMistLp * 0.42
+                            val bedR = (rainLpR - rainHpR) * 1.15 + brownOut * 0.18 + rainMistLp * 0.38
+                            left = (bedL * swell + dropsL) * 0.72
+                            right = (bedR * swell + dropsR) * 0.72
+                        }
+                        FocusSoundPreset.ROOF_RAIN -> {
+                            // 真实屋顶雨声：屋内被屋顶包裹的低沉雨幕 + 4路瓦片/屋顶敲击共鸣 + 偶尔檐沟滴水声
+                            val whiteR = rng.nextDouble() * 2.0 - 1.0
+                            roofBedLpL += 0.052 * ((pink * 0.85 + brownOut * 0.45) - roofBedLpL)
+                            roofBedLpR += 0.052 * ((pink * 0.70 + brownOut * 0.45 + whiteR * 0.08) - roofBedLpR)
+
+                            swellPhase += twoPi * 0.06 / SAMPLE_RATE
+                            swellPhase2 += twoPi * 0.13 / SAMPLE_RATE
+                            if (swellPhase > twoPi) swellPhase -= twoPi
+                            if (swellPhase2 > twoPi) swellPhase2 -= twoPi
+                            val swell = 0.85 + 0.10 * sin(swellPhase) + 0.05 * cos(swellPhase2)
+
+                            var roofL = 0.0
+                            var roofR = 0.0
+                            for (d in 0 until 4) {
+                                if (roofDropEnv[d] < 0.002 && rng.nextDouble() < 0.0022) {
+                                    roofDropEnv[d] = 0.18 + rng.nextDouble() * 0.28
+                                    roofClickEnv[d] = 0.10 + rng.nextDouble() * 0.12
+                                    roofDropFreq[d] = 260.0 + rng.nextDouble() * 440.0
+                                    roofDropDecay[d] = 0.9945 + rng.nextDouble() * 0.0032
+                                    roofDropPan[d] = 0.12 + rng.nextDouble() * 0.76
+                                    roofDropPhase[d] = 0.0
+                                }
+                                if (roofDropEnv[d] >= 0.001) {
+                                    roofDropPhase[d] += twoPi * roofDropFreq[d] / SAMPLE_RATE
+                                    val body = (sin(roofDropPhase[d]) * 0.78 + sin(roofDropPhase[d] * 2.13) * 0.22) * roofDropEnv[d]
+                                    val click = white * roofClickEnv[d]
+                                    val hit = body + click
+                                    roofL += hit * (1.0 - roofDropPan[d])
+                                    roofR += hit * roofDropPan[d]
+                                    roofDropEnv[d] *= roofDropDecay[d]
+                                    roofClickEnv[d] *= 0.975
+                                    roofDropFreq[d] *= 0.9996
+                                }
+                            }
+
+                            // 檐沟偶尔一滴清脆水滴（上滑气泡共振）
+                            var eaveL = 0.0
+                            var eaveR = 0.0
+                            if (eaveEnv < 0.001 && rng.nextDouble() < 0.00018) {
+                                eaveEnv = 0.18 + rng.nextDouble() * 0.12
+                                eaveFreq = 420.0 + rng.nextDouble() * 140.0
+                                eavePan = 0.15 + rng.nextDouble() * 0.70
+                                eavePhase = 0.0
+                            }
+                            if (eaveEnv >= 0.001) {
+                                eavePhase += twoPi * eaveFreq / SAMPLE_RATE
+                                val eSig = sin(eavePhase) * eaveEnv
+                                eaveL = eSig * (1.0 - eavePan)
+                                eaveR = eSig * eavePan
+                                eaveEnv *= 0.9962
+                                eaveFreq = (eaveFreq * 1.00045).coerceAtMost(900.0)
+                            }
+
+                            left = (roofBedLpL * 1.05 * swell + roofL * 0.85 + eaveL) * 0.78
+                            right = (roofBedLpR * 1.05 * swell + roofR * 0.85 + eaveR) * 0.78
                         }
                         FocusSoundPreset.GREEN_NOISE -> {
                             greenLp += 0.10 * (white - greenLp)
@@ -366,6 +483,7 @@ object FocusSoundEngine {
                             FocusSoundPreset.PINK_NOISE -> pink * 0.65
                             FocusSoundPreset.BROWN_NOISE -> brownOut * 0.72
                             FocusSoundPreset.RAIN_DARK -> (rainLp * 0.95 + brownOut * 0.25) * 0.65
+                            FocusSoundPreset.ROOF_RAIN -> (roofBedLpL * 0.95 + brownOut * 0.35) * 0.68
                             FocusSoundPreset.GREEN_NOISE -> (greenLp - greenHp) * 1.15
                             FocusSoundPreset.BLUE_NOISE -> (diff1 * 0.14).coerceIn(-1.0, 1.0)
                             FocusSoundPreset.VIOLET_NOISE -> (diff2 * 0.09).coerceIn(-1.0, 1.0)
@@ -384,6 +502,7 @@ object FocusSoundEngine {
                             FocusSoundPreset.PINK_NOISE -> pink * 0.65
                             FocusSoundPreset.BROWN_NOISE -> brownOut * 0.72
                             FocusSoundPreset.RAIN_DARK -> (rainLp * 0.95 + brownOut * 0.25) * 0.65
+                            FocusSoundPreset.ROOF_RAIN -> (roofBedLpL * 0.95 + brownOut * 0.35) * 0.68
                             FocusSoundPreset.GREEN_NOISE -> (greenLp - greenHp) * 1.15
                             FocusSoundPreset.BLUE_NOISE -> (diff1 * 0.14).coerceIn(-1.0, 1.0)
                             FocusSoundPreset.VIOLET_NOISE -> (diff2 * 0.09).coerceIn(-1.0, 1.0)

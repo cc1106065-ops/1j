@@ -66,6 +66,7 @@ fun loadFocusSettings(context: Context): FocusSettings {
         lightSensorEndHour = p.getInt("set_light_sensor_end_h", 23).coerceIn(0, 23),
         darkAutoSleepWaveEnabled = p.getBoolean("set_dark_auto_sleep_wave", true),
         idleMicroStyleIndex = p.getInt("set_idle_micro_style", 0).coerceIn(0, IdleMicroThemes.lastIndex),
+        rootChargeLimit90Enabled = p.getBoolean("set_root_charge_90", true),
         voiceEnabled = p.getBoolean("set_voice_on", false),
         useChinaMirror = p.getBoolean("set_china_mirror", true),
         autoCheckUpdateEnabled = p.getBoolean("set_auto_upd", true),
@@ -122,6 +123,7 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_light_sensor_end_h", s.lightSensorEndHour)
         .putBoolean("set_dark_auto_sleep_wave", s.darkAutoSleepWaveEnabled)
         .putInt("set_idle_micro_style", s.idleMicroStyleIndex)
+        .putBoolean("set_root_charge_90", s.rootChargeLimit90Enabled)
         .putBoolean("set_voice_on", s.voiceEnabled)
         .putBoolean("set_china_mirror", s.useChinaMirror)
         .putBoolean("set_auto_upd", s.autoCheckUpdateEnabled)
@@ -176,6 +178,7 @@ fun FocusSettingsPanel(
     voiceStatus: String,
     airWaveStatus: String,
     ambientLightState: AmbientLightState = AmbientLightState(),
+    chargeLimitStatus: String = "",
     latestRelease: ReleaseInfo?,
     onReleaseFound: (ReleaseInfo?) -> Unit,
     onChange: (FocusSettings) -> Unit,
@@ -274,6 +277,7 @@ fun FocusSettingsPanel(
                     context = context,
                     settings = settings,
                     ambientLightState = ambientLightState,
+                    chargeLimitStatus = chargeLimitStatus,
                     latestRelease = latestRelease,
                     onReleaseFound = onReleaseFound,
                     onChange = onChange
@@ -974,6 +978,7 @@ private fun SystemUpdateSection(
     context: Context,
     settings: FocusSettings,
     ambientLightState: AmbientLightState = AmbientLightState(),
+    chargeLimitStatus: String = "",
     latestRelease: ReleaseInfo?,
     onReleaseFound: (ReleaseInfo?) -> Unit,
     onChange: (FocusSettings) -> Unit
@@ -986,20 +991,17 @@ private fun SystemUpdateSection(
 
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val inHigh = isInHighBrightnessWindow(hour, settings.brightHighHour, settings.brightLowHour)
-    val inLightMonitor = settings.lightSensorNightEnabled &&
-        isInLightMonitorWindow(hour, settings.brightLowHour, settings.lightSensorEndHour)
     val highStr = String.format("%02d:00", settings.brightHighHour)
     val lowStr = String.format("%02d:00", settings.brightLowHour)
-    val endStr = String.format("%02d:00", settings.lightSensorEndHour)
     val brightDesc = when {
         !settings.autoBrightnessEnabled -> "当前：跟随系统亮度"
-        inHigh -> "当前：最高亮度（100%）· 白天时段 $highStr–$lowStr"
-        inLightMonitor -> if (ambientLightState.isRoomDark) {
-            "当前：光线监测时段 $lowStr–$endStr · 检测到已关灯 → 最低亮度（1%）"
+        settings.lightSensorNightEnabled -> if (ambientLightState.isRoomDark) {
+            "当前：光线自动检测已关灯 → 最低护眼亮度（1%）"
         } else {
-            "当前：光线监测时段 $lowStr–$endStr · 检测到开灯 → 保持正常高亮"
+            "当前：光线自动检测开灯/明亮 → 保持正常高亮（100%）"
         }
-        else -> "当前：深夜最低护眼亮度（1%）· $endStr–$highStr"
+        inHigh -> "当前：最高亮度（100%）· 手动时段 $highStr–$lowStr"
+        else -> "当前：最低亮度（1%）· 手动时段 $lowStr–$highStr"
     }
     val sensorLiveText = if (!ambientLightState.hasSensor) {
         "光线传感器：未检测到硬件传感器（监测时段将保持高亮）"
@@ -1075,8 +1077,8 @@ private fun SystemUpdateSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("定时与光线感应自动调亮", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
-                Text("白天高亮，晚上先看开没开灯再决定要不要变暗", fontSize = 11.sp, color = PanelSub)
+                Text("光线自动感应调亮（以开关灯为准）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("已移除 23 点强制压暗，全天完全以检测开灯/关灯为准", fontSize = 11.sp, color = PanelSub)
             }
             Switch(
                 checked = settings.autoBrightnessEnabled,
@@ -1085,23 +1087,14 @@ private fun SystemUpdateSection(
         }
 
         if (settings.autoBrightnessEnabled) {
-            HourAdjustRow("白天最高亮度开始", settings.brightHighHour) { h ->
-                onChange(settings.copy(brightHighHour = h))
-            }
-            HourAdjustRow(
-                if (settings.lightSensorNightEnabled) "夜间光线监测开始" else "最低亮度开始时间",
-                settings.brightLowHour
-            ) { h ->
-                onChange(settings.copy(brightLowHour = h))
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("夜间光线传感器监测（关灯才变暗）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
-                    Text("开灯复习保持高亮；关灯骤暗 3.5 秒自动压到最低（抗微光/挥手误触）", fontSize = 10.sp, color = PanelSub)
+                    Text("自动检测开灯/关灯调亮", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                    Text("开灯保持高亮；关灯骤暗 3.5 秒自动压到最低（抗微光/挥手误触）", fontSize = 10.sp, color = PanelSub)
                 }
                 Switch(
                     checked = settings.lightSensorNightEnabled,
@@ -1109,10 +1102,14 @@ private fun SystemUpdateSection(
                 )
             }
             if (settings.lightSensorNightEnabled) {
-                HourAdjustRow("监测结束（之后直接最低）", settings.lightSensorEndHour) { h ->
-                    onChange(settings.copy(lightSensorEndHour = h))
-                }
                 Text(sensorLiveText, fontSize = 10.sp, color = Color(0xFF2D6A4F), fontWeight = FontWeight.Medium)
+            } else {
+                HourAdjustRow("最高亮度开始时间", settings.brightHighHour) { h ->
+                    onChange(settings.copy(brightHighHour = h))
+                }
+                HourAdjustRow("最低亮度开始时间", settings.brightLowHour) { h ->
+                    onChange(settings.copy(brightLowHour = h))
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1120,8 +1117,8 @@ private fun SystemUpdateSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("夜间关灯自动播「德尔塔助眠波 (2.5Hz)」", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
-                    Text("关灯自动开启深度助眠波，重新开灯自动切回你之前选的波", fontSize = 10.sp, color = PanelSub)
+                    Text("关灯自动助眠声（仅向上戳切 3 档）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                    Text("关灯自动开①深度睡眠波，向上戳依次切②屋顶雨声 ③自然雨声；开灯自动恢复", fontSize = 10.sp, color = PanelSub)
                 }
                 Switch(
                     checked = settings.darkAutoSleepWaveEnabled,
@@ -1130,6 +1127,34 @@ private fun SystemUpdateSection(
             }
         }
         Text(brightDesc, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PanelAccent)
+    }
+
+    // Root 90% 充电保护卡片（防 24 小时插电鼓包）
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("【Root】90% 充电上限保护", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("充到 90% 自动暂停充电防鼓包，掉到 82% 自动补电", fontSize = 11.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.rootChargeLimit90Enabled,
+                onCheckedChange = { onChange(settings.copy(rootChargeLimit90Enabled = it)) }
+            )
+        }
+        if (chargeLimitStatus.isNotBlank()) {
+            Text(chargeLimitStatus, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF2D6A4F))
+        }
     }
 
     // APP 内在线自动更新卡片

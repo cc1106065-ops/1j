@@ -77,6 +77,7 @@ class FocusTimerService : Service() {
         const val EXTRA_WORK_MIN = "work_min"
         const val EXTRA_BREAK_MIN = "break_min"
         const val EXTRA_ROUNDS = "rounds"
+        const val EXTRA_EXTEND_MIN = "extend_min"
 
         private const val CHANNEL_ID = "focus_timer_channel"
         private const val NOTIF_ID = 1001
@@ -151,11 +152,12 @@ class FocusTimerService : Service() {
             }
         }
 
-        fun extendTenMinutes(context: Context, title: String, taskId: String) {
+        fun extendMinutes(context: Context, title: String, taskId: String, minutes: Int = 10) {
             val intent = Intent(context, FocusTimerService::class.java).apply {
                 action = ACTION_EXTEND_10_MIN
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_ID, taskId)
+                putExtra(EXTRA_EXTEND_MIN, minutes.coerceIn(1, 120))
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -336,29 +338,28 @@ class FocusTimerService : Service() {
             ACTION_EXTEND_10_MIN -> {
                 TimerRepository.dismissFinishPrompt()
                 val reqTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
-                val extendSec = 10 * 60
+                val reqId = intent.getStringExtra(EXTRA_ID)?.takeIf { it.isNotBlank() }
+                val extendMin = intent.getIntExtra(EXTRA_EXTEND_MIN, 10).coerceIn(1, 120)
+                val extendSec = extendMin * 60
                 val nowMs = System.currentTimeMillis()
                 val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
                 val rangeNow = "${fmt.format(Date(nowMs))} - ${fmt.format(Date(nowMs + extendSec * 1000L))}"
 
                 if (manualMode && pomodoroActive && pomodoroIsBreak) {
-                    // 番茄刚自动进休息，用户在 15 秒内点了「还没写完 +10分钟」：立刻取消休息，续杯本轮干活
                     pomodoroIsBreak = false
                     manualPaused = false
                     manualFinishedPrompted = false
-                    manualId = "pomo_ext_${nowMs}_r$pomodoroRound"
+                    manualId = reqId ?: "pomo_ext_${nowMs}_r$pomodoroRound"
                     manualTitle = pomodoroBaseTitle
-                    manualRange = "第 $pomodoroRound 轮 · 续杯 10 分钟"
+                    manualRange = "第 $pomodoroRound 轮 · 延迟 ${extendMin} 分钟"
                     setManualCountdownAligned(extendSec)
                 } else if (manualMode) {
                     if (manualRemainSec <= 0) {
-                        // 已到点或正处于超额正计时：重置为一个全新的 10 分钟续杯倒计时
                         manualPaused = false
                         manualFinishedPrompted = false
-                        manualRange = "$rangeNow · 续杯 10 分钟"
+                        manualRange = "$rangeNow · 延迟 ${extendMin} 分钟"
                         setManualCountdownAligned(extendSec)
                     } else {
-                        // 还在倒计时中：直接顺延 10 分钟
                         manualTotalSec += extendSec
                         manualRemainSec += extendSec
                         manualEndEpochMs += extendSec * 1000L
@@ -366,16 +367,15 @@ class FocusTimerService : Service() {
                         manualFinishedPrompted = false
                     }
                 } else {
-                    // 日历日程或非超额手动专注刚结束：开一个独立的 10 分钟续杯倒计时（不改谷歌日历）
                     pomodoroActive = false
                     pomodoroIsBreak = false
                     pomodoroRound = 0
                     manualMode = true
                     manualPaused = false
                     manualFinishedPrompted = false
-                    manualId = "extend_$nowMs"
-                    manualTitle = reqTitle ?: "专注续杯"
-                    manualRange = "$rangeNow · 续杯 10 分钟"
+                    manualId = reqId ?: "extend_$nowMs"
+                    manualTitle = reqTitle ?: "专注延迟"
+                    manualRange = "$rangeNow · 延迟 ${extendMin} 分钟"
                     setManualCountdownAligned(extendSec)
                 }
                 startForeground(NOTIF_ID, buildNotification(manualTitle, "$manualRange · 剩余 ${formatSec(manualRemainSec)}"))
