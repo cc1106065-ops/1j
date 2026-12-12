@@ -54,6 +54,13 @@ object FocusSoundEngine {
     private var volume: Float = 0.65f
 
     @Volatile
+    private var voiceDuckTarget: Float = 1.0f
+
+    fun setVoiceDucking(duck: Boolean) {
+        voiceDuckTarget = if (duck) 0.14f else 1.0f
+    }
+
+    @Volatile
     private var running: Boolean = false
 
     @Volatile
@@ -218,10 +225,13 @@ object FocusSoundEngine {
             var pulsePhase = 0.0
 
             val twoPi = 2.0 * PI
+            var smoothDuck = 1.0
 
             while (running) {
                 val preset = activePreset
-                val vol = volume.toDouble()
+                val targetDuck = voiceDuckTarget.toDouble()
+                smoothDuck += (targetDuck - smoothDuck) * 0.45
+                val vol = volume.toDouble() * smoothDuck
 
                 for (i in 0 until framesPerChunk) {
                     val white = rng.nextDouble() * 2.0 - 1.0

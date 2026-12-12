@@ -826,7 +826,7 @@ fun FocusFlowApp() {
                 toastMessage = "语音开启：${tp.displayName}"
                 true
             }
-            hasAny("暂停", "暂听", "停止", "关闭声音", "静音") -> {
+            hasAny("暂停", "暂听", "站停", "停止", "停", "关闭声音", "关声音", "关掉", "静音", "闭嘴") -> {
                 FocusSoundEngine.stop()
                 toastMessage = "语音指令：已暂停专注声音"
                 true
