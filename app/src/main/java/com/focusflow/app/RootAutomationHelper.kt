@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.net.NetworkInterface
 
 object RootAutomationHelper {
 
@@ -15,6 +16,7 @@ object RootAutomationHelper {
     private var dozeWhitelistedOnce: Boolean = false
 
     const val VPN_SCRIPT_PATH = "/data/adb/modules/a3_focus_vpn_auto/run_vpn_focus.sh"
+    const val ALT_VPN_SCRIPT_PATH = "/storage/emulated/0/.aiui/加速并打开专注.sh"
 
     suspend fun checkOrRequestRoot(forceCheck: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         if (!forceCheck && cachedRoot == true) return@withContext true
@@ -51,12 +53,44 @@ object RootAutomationHelper {
             }
         }
 
+    suspend fun isVpnActive(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces()
+            if (ifaces != null) {
+                while (ifaces.hasMoreElements()) {
+                    val iface = ifaces.nextElement()
+                    val n = iface.name?.lowercase() ?: continue
+                    if (iface.isUp && (n.startsWith("tun") || n.startsWith("ppp"))) {
+                        return@withContext true
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (cachedRoot == true) {
+            val (ok, out) = runRootCommand(
+                "ip addr 2>/dev/null | grep -oE 'tun[0-9]+|ppp[0-9]+' | head -n 1",
+                timeoutSec = 5L
+            )
+            if (ok && out.isNotBlank()) return@withContext true
+        }
+        false
+    }
+
+    suspend fun hasVpnScript(): Boolean = withContext(Dispatchers.IO) {
+        val (ok, out) = runRootCommand(
+            "if [ -f \"$VPN_SCRIPT_PATH\" ] || [ -f \"$ALT_VPN_SCRIPT_PATH\" ]; then echo YES; fi",
+            timeoutSec = 5L
+        )
+        ok && out.contains("YES")
+    }
+
     suspend fun forceRefreshGoogleCalendar(context: Context, useRoot: Boolean) {
         // 1. 触发 Android 系统级日历云端同步（支持所有谷歌账号）
         withContext(Dispatchers.IO) {
             CalendarHelper.requestSystemSync(context)
         }
-        // 2. 若已获 Root，执行三联极速同步：关 Doze 休眠 + 刷新 GMS 实时推送心跳 + 强制立即执行 SyncJobService
+        // 2. 若已获 Root，执行三联极速同步：关 Doze 休眠 + 刷新 GMS 心跳 + 以 su 2000 (shell) 强制立即执行排队的日历同步 Job
         if (useRoot) {
             val cmd = buildString {
                 if (!dozeWhitelistedOnce) {
@@ -68,8 +102,8 @@ object RootAutomationHelper {
                 append("am set-standby-bucket com.google.android.gms active >/dev/null 2>&1; ")
                 append("am broadcast -a com.google.android.intent.action.MCS_HEARTBEAT >/dev/null 2>&1; ")
                 append("am broadcast -a com.google.android.intent.action.GTALK_HEARTBEAT >/dev/null 2>&1; ")
-                append("for jid in \$(dumpsys jobscheduler 2>/dev/null | grep -B 6 'com.android.calendar' | grep -oE 'JOB #1000/[0-9]+' | cut -d/ -f2 | sort -u); do ")
-                append("cmd jobscheduler run -f android \$jid >/dev/null 2>&1; done")
+                append("for jid in $(dumpsys content 2>/dev/null | grep '\\[com.android.calendar\\]' | grep -v 'PERIODIC' | grep -oE 'JobId=[0-9]+' | cut -d= -f2 | sort -u); do ")
+                append("su 2000 -c \"cmd jobscheduler run -f -u 0 android \$jid\" >/dev/null 2>&1 || cmd jobscheduler run -f -u 0 android \$jid >/dev/null 2>&1; done")
             }
             runRootCommand(cmd, timeoutSec = 10L)
         }
@@ -103,14 +137,19 @@ object RootAutomationHelper {
     }
 
     suspend fun runVpnFocusScript(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        val (exists, _) = runRootCommand("[ -f \"$VPN_SCRIPT_PATH\" ] && echo OK", timeoutSec = 5L)
-        if (!exists) {
-            return@withContext Pair(false, "未检测到模块脚本，请先在 MT 管理器安装定时刷新模块")
+        val (findOk, scriptOut) = runRootCommand(
+            "if [ -f \"$VPN_SCRIPT_PATH\" ]; then echo \"$VPN_SCRIPT_PATH\"; elif [ -f \"$ALT_VPN_SCRIPT_PATH\" ]; then echo \"$ALT_VPN_SCRIPT_PATH\"; fi",
+            timeoutSec = 5L
+        )
+        val targetPath = scriptOut.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+        if (!findOk || targetPath.isNullOrBlank()) {
+            return@withContext Pair(false, "未检测到 99 加速脚本，请先安装自动加速模块")
         }
+        // 使用 setsid 脱离专注进程组，防止脚本内 force-stop 专注时把自己也杀掉
         val (ok, msg) = runRootCommand(
-            "nohup sh \"$VPN_SCRIPT_PATH\" --manual >/data/local/tmp/focus_vpn.log 2>&1 &",
+            "(setsid sh \"$targetPath\" --manual >/data/local/tmp/focus_vpn.log 2>&1 < /dev/null &) || (nohup sh \"$targetPath\" --manual >/data/local/tmp/focus_vpn.log 2>&1 < /dev/null &)",
             timeoutSec = 8L
         )
-        if (ok) Pair(true, "已启动 99 加速与专注刷新脚本") else Pair(false, "启动失败：$msg")
+        if (ok) Pair(true, "已启动 99 手游加速脚本，请稍候…") else Pair(false, "启动失败：$msg")
     }
 }

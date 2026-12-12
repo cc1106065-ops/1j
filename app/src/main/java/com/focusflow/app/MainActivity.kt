@@ -23,7 +23,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -392,6 +391,21 @@ fun FocusFlowApp() {
         }
     }
 
+    val appCoroutineScope = rememberCoroutineScope()
+    var showVpnPromptDialog by remember { mutableStateOf(false) }
+    var vpnCheckDoneThisLaunch by remember { mutableStateOf(false) }
+
+    // 启动时若已获 Root，自动检测是否已连上 VPN；未连接且本机存在 99 加速脚本时自动弹窗询问
+    LaunchedEffect(rootGranted) {
+        if (rootGranted && !vpnCheckDoneThisLaunch) {
+            vpnCheckDoneThisLaunch = true
+            delay(800L)
+            if (!RootAutomationHelper.isVpnActive() && RootAutomationHelper.hasVpnScript()) {
+                showVpnPromptDialog = true
+            }
+        }
+    }
+
     // 打开专注时钟期间，每 1 分钟强制刷新一次谷歌日历并拉取最新日程
     LaunchedEffect(focusSettings.rootCalendarSyncEveryMin, rootGranted) {
         if (!focusSettings.rootCalendarSyncEveryMin) return@LaunchedEffect
@@ -576,7 +590,7 @@ fun FocusFlowApp() {
         val prefix = when (dir) {
             PokeDirection.UP -> "↑ 往上戳"
             PokeDirection.DOWN -> "↓ 往下戳"
-            PokeDirection.CENTER -> "● 灵动岛轻戳"
+            PokeDirection.CENTER -> "● 戳正面/边框"
         }
         when (action) {
             TouchAction.TOGGLE_SOUND -> {
@@ -994,7 +1008,6 @@ fun FocusFlowApp() {
                 showMotionStatusLight = focusSettings.showMotionStatusLight,
                 syncedNowMs = syncedNowMs,
                 weatherText = weatherText,
-                onCenterIslandTap = { onStandTriggeredState.value(PokeDirection.CENTER) },
                 onStartTaskEarly = { task ->
                     FocusTimerService.startManualFocus(
                         context = context,
@@ -1216,6 +1229,49 @@ fun FocusFlowApp() {
                     selectedTab = 2
                 }
             }
+        )
+    }
+
+    if (showVpnPromptDialog) {
+        AlertDialog(
+            onDismissRequest = { showVpnPromptDialog = false },
+            title = {
+                Text(
+                    text = "未检测到 VPN 连接",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = InkBlack
+                )
+            },
+            text = {
+                Text(
+                    text = "当前尚未开启 VPN（如刚重启手机），谷歌日历将无法实时同步。\n\n是否立即执行 99 手游加速脚本并自动回到专注？",
+                    fontSize = 14.sp,
+                    color = SubGray,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showVpnPromptDialog = false
+                        toastMessage = "正在启动 99 手游加速脚本…"
+                        appCoroutineScope.launch {
+                            val (_, msg) = RootAutomationHelper.runVpnFocusScript()
+                            toastMessage = msg
+                        }
+                    }
+                ) {
+                    Text("立即执行 99 加速", fontWeight = FontWeight.Bold, color = InkBlack)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVpnPromptDialog = false }) {
+                    Text("暂不执行", color = SubGray)
+                }
+            },
+            containerColor = BgWhite,
+            shape = RoundedCornerShape(22.dp)
         )
     }
 }
@@ -1505,7 +1561,6 @@ fun FocusScreen(
     showMotionStatusLight: Boolean = true,
     syncedNowMs: Long = System.currentTimeMillis(),
     weatherText: String = "",
-    onCenterIslandTap: () -> Unit = {},
     onStartTaskEarly: (QueuedTask) -> Unit,
     onReturnAuto: () -> Unit
 ) {
@@ -1680,30 +1735,6 @@ fun FocusScreen(
                     fontWeight = FontWeight.Medium
                 )
             }
-        }
-
-        // 顶部居中：灵动岛轻戳胶囊（直接轻点即可触发「戳中间/灵动岛」所绑定的功能）
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 8.dp)
-                .width(108.dp)
-                .height(22.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color(0xCC111114))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { onCenterIslandTap() },
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.28f))
-            )
         }
 
         // 右上角：支架轻碰防抖状态指示灯（绿=就绪 / 黄=回稳 / 紫=冷却 / 红=触屏暂停）

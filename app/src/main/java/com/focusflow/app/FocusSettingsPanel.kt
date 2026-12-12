@@ -604,7 +604,7 @@ private fun MotionAndVoiceSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("轻碰「滴滴」声提示", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
-                Text("触发上戳/下戳/灵动岛时响一声清脆滴滴声", fontSize = 10.sp, color = PanelSub)
+                Text("触发上戳/下戳/戳正面边框时响一声清脆滴滴声", fontSize = 10.sp, color = PanelSub)
             }
             Switch(
                 checked = settings.pokeFeedbackBeep,
@@ -640,7 +640,7 @@ private fun MotionAndVoiceSection(
     ) {
         listOf(
             PokeDirection.UP to "↑ 往上戳\n$upTitle",
-            PokeDirection.CENTER to "● 灵动岛/中间\n$centerTitle",
+            PokeDirection.CENTER to "● 戳正面/边框\n$centerTitle",
             PokeDirection.DOWN to "↓ 往下戳\n$downTitle"
         ).forEach { (dir, label) ->
             val active = editingDir == dir

@@ -15,7 +15,7 @@ import kotlin.math.sqrt
 enum class PokeDirection(val label: String) {
     UP("从下往上戳"),
     DOWN("从上往下戳"),
-    CENTER("戳中间 / 灵动岛")
+    CENTER("戳正面 / 边框")
 }
 
 enum class StandMotionState(val label: String) {
