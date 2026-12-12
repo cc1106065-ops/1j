@@ -4,6 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -32,10 +36,11 @@ enum class AirWaveDirection(val label: String) {
 }
 
 /**
- * 前置摄像头低功耗隔空挥手感应引擎（基于 Camera2 极小分辨率 Y 通道光流质心轨迹）：
- * - 仅采样前摄最小 YUV 尺寸的灰度亮度层（16x12 网格 = 192 点），单帧耗时 < 0.1ms，不发热不卡顿
- * - 自动根据摄像头传感器安装角度 + 当前横竖屏方向做坐标投影与前置镜像，横屏竖屏方向完全一致
- * - 内置全局光照突变过滤、触屏暂停保护、1.1 秒防回手二次触发冷却
+ * 前置摄像头低功耗隔空挥手感应引擎（防站起/走动误触增强版）：
+ * 1. 默认开启「红外距离传感器 + 前摄方向双保险」：手掌需掠过前摄/听筒附近（~5~10cm），
+ *    站起来、拿东西、身后有人走过距离传感器不触发 → 0% 误触。
+ * 2. 纯视觉模式也升级为「高速跨屏单调挥手算法」：要求大面积近景覆盖、短时间（80~380ms）快速扫过、
+ *    起止落点跨越半屏且方向严格单调，过滤缓慢起身与背景移动。
  */
 class AirWaveGestureDetector(
     private val context: Context,
@@ -51,7 +56,30 @@ class AirWaveGestureDetector(
     @Volatile private var lifecycleActive = true
     @Volatile private var sensitivity = 1 // 0=低, 1=中, 2=高
     @Volatile private var flipHorizontal = false
+    @Volatile private var proximityGuard = true
     @Volatile private var touchPaused = false
+
+    // 红外距离传感器状态（贴近前摄/听筒时触发）
+    private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    private val proximitySensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+    @Volatile private var proximityListening = false
+    @Volatile private var isProximityNear = false
+    @Volatile private var lastProximityNearMs = 0L
+
+    private val proximityListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (event.sensor.type != Sensor.TYPE_PROXIMITY) return
+            val maxRange = event.sensor.maximumRange.coerceAtLeast(1f)
+            val dist = event.values.firstOrNull() ?: maxRange
+            val near = dist < maxRange * 0.9f && dist < 8f
+            isProximityNear = near
+            if (near) {
+                lastProximityNearMs = SystemClock.elapsedRealtime()
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
 
     private var bgThread: HandlerThread? = null
     private var bgHandler: Handler? = null
@@ -68,28 +96,43 @@ class AirWaveGestureDetector(
     private val prevGrid = IntArray(totalCells)
     private var hasPrevFrame = false
 
-    // 手势轨迹追踪状态
+    // 手势轨迹追踪状态（含单调性 & 峰值覆盖面积检验）
     private var strokeActive = false
     private var strokeFrames = 0
     private var strokeStartX = 0f
     private var strokeStartY = 0f
     private var strokeLastX = 0f
     private var strokeLastY = 0f
+    private var strokePeakRatio = 0f
+    private var stepsLeft = 0
+    private var stepsRight = 0
+    private var stepsUp = 0
+    private var stepsDown = 0
     private var strokeStartMs = 0L
     private var strokeLastMotionMs = 0L
     private var cooldownUntilMs = 0L
     private var lastFrameProcessMs = 0L
 
-    fun updateConfig(enabled: Boolean, sensitivityLevel: Int, flipH: Boolean) {
+    fun updateConfig(
+        enabled: Boolean,
+        sensitivityLevel: Int,
+        flipH: Boolean,
+        proxGuard: Boolean
+    ) {
         sensitivity = sensitivityLevel.coerceIn(0, 2)
         flipHorizontal = flipH
+        proximityGuard = proxGuard
         val changed = (userEnabled != enabled)
         userEnabled = enabled
         if (enabled && lifecycleActive) {
+            startProximityIfNeeded()
             if (changed || cameraDevice == null) {
                 startCamera()
+            } else {
+                refreshActiveStatusText()
             }
         } else {
+            stopProximity()
             stopCamera()
             _status.value = if (enabled) "后台休眠中" else "已关闭"
         }
@@ -98,8 +141,10 @@ class AirWaveGestureDetector(
     fun setLifecycleActive(active: Boolean) {
         lifecycleActive = active
         if (active && userEnabled) {
+            startProximityIfNeeded()
             startCamera()
         } else if (!active) {
+            stopProximity()
             stopCamera()
             if (userEnabled) _status.value = "后台休眠中"
         }
@@ -114,13 +159,52 @@ class AirWaveGestureDetector(
 
     fun release() {
         userEnabled = false
+        stopProximity()
         stopCamera()
         _status.value = "已关闭"
+    }
+
+    private fun refreshActiveStatusText() {
+        if (cameraDevice != null && userEnabled && lifecycleActive) {
+            _status.value = if (proximityGuard && proximitySensor != null) {
+                "感应中（红外近距+前摄双保险）"
+            } else {
+                "感应中（纯视觉防误触模式）"
+            }
+        }
+    }
+
+    private fun startProximityIfNeeded() {
+        if (proximityListening || proximitySensor == null || sensorManager == null) return
+        try {
+            sensorManager.registerListener(
+                proximityListener,
+                proximitySensor,
+                SensorManager.SENSOR_DELAY_UI
+            )
+            proximityListening = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopProximity() {
+        if (!proximityListening || sensorManager == null) return
+        try {
+            sensorManager.unregisterListener(proximityListener)
+        } catch (_: Exception) {
+        }
+        proximityListening = false
+        isProximityNear = false
     }
 
     private fun resetStroke() {
         strokeActive = false
         strokeFrames = 0
+        strokePeakRatio = 0f
+        stepsLeft = 0
+        stepsRight = 0
+        stepsUp = 0
+        stepsDown = 0
     }
 
     private fun startCamera() {
@@ -255,7 +339,7 @@ class AirWaveGestureDetector(
                                     }
                                 }
                                 session.setRepeatingRequest(req.build(), null, handler)
-                                _status.value = "隔空感应中（低功耗前摄）"
+                                refreshActiveStatusText()
                             } catch (_: Exception) {
                                 _status.value = "前摄流启动失败"
                                 stopCamera()
@@ -323,7 +407,7 @@ class AirWaveGestureDetector(
 
     private fun pickLowPowerFpsRange(ranges: Array<Range<Int>>?): Range<Int>? {
         if (ranges.isNullOrEmpty()) return null
-        val preferred = ranges.filter { it.upper in 12..24 }
+        val preferred = ranges.filter { it.upper in 15..24 }
         if (preferred.isNotEmpty()) {
             return preferred.minByOrNull { it.upper - it.lower }
         }
@@ -347,8 +431,7 @@ class AirWaveGestureDetector(
 
     private fun processFrame(image: Image) {
         val now = SystemClock.elapsedRealtime()
-        // 限频到约 18fps，降低旧机 CPU 占用
-        if (now - lastFrameProcessMs < 50L) return
+        if (now - lastFrameProcessMs < 45L) return
         lastFrameProcessMs = now
 
         val yPlane = image.planes.firstOrNull() ?: return
@@ -361,14 +444,9 @@ class AirWaveGestureDetector(
         if (imgW <= 0 || imgH <= 0 || limit <= 0) return
 
         val diffThresh = when (sensitivity) {
-            0 -> 28 // 低灵敏度（防误触）
-            2 -> 16 // 高灵敏度
-            else -> 21 // 中灵敏度（推荐）
-        }
-        val minSwipeDist = when (sensitivity) {
-            0 -> 0.30f
-            2 -> 0.20f
-            else -> 0.25f
+            0 -> 30 // 低灵敏度（极严防误触）
+            2 -> 20 // 高灵敏度
+            else -> 25 // 中灵敏度（推荐）
         }
 
         val cw = (sensorOrientation + currentDisplayDegrees()) % 360
@@ -412,7 +490,6 @@ class AirWaveGestureDetector(
                                 y0 = v
                             }
                         }
-                        // 前摄镜像：用户视角从左到右 screenX 递增，从上到下 screenY 递增
                         val screenX = if (flipHorizontal) x0 else (1f - x0)
                         val screenY = y0
                         val w = d.toFloat()
@@ -438,13 +515,24 @@ class AirWaveGestureDetector(
 
         val motionRatio = activeCells.toFloat() / totalCells.toFloat()
 
-        // 全局开关灯或自动曝光突变时全画面一起变亮/暗（>78%），直接丢弃防误触发
-        if (motionRatio > 0.78f) {
+        // 全局开关灯或自动曝光突变时全画面一起变化（>75%），直接丢弃
+        if (motionRatio > 0.75f) {
             resetStroke()
             return
         }
 
-        if (motionRatio >= 0.055f && sumWeight > 0f) {
+        val useProx = proximityGuard && proximitySensor != null
+        val nearRecently = isProximityNear || (now - lastProximityNearMs <= 650L)
+
+        // 纯视觉模式下要求更高的近景覆盖面积（过滤远处站起/拿水杯/背后走过）
+        val minFrameRatio = if (useProx) 0.08f else when (sensitivity) {
+            0 -> 0.18f
+            2 -> 0.11f
+            else -> 0.14f
+        }
+        val maxStrokeWindowMs = if (useProx) 520L else 380L
+
+        if (motionRatio >= minFrameRatio && sumWeight > 0f) {
             val cx = sumX / sumWeight
             val cy = sumY / sumWeight
 
@@ -455,45 +543,50 @@ class AirWaveGestureDetector(
                 strokeStartY = cy
                 strokeLastX = cx
                 strokeLastY = cy
+                strokePeakRatio = motionRatio
+                stepsLeft = 0
+                stepsRight = 0
+                stepsUp = 0
+                stepsDown = 0
                 strokeStartMs = now
                 strokeLastMotionMs = now
             } else {
-                // 轨迹超过 650ms 视为缓慢走动/背景变化，重新开始记录
-                if (now - strokeStartMs > 650L) {
-                    strokeStartX = cx
-                    strokeStartY = cy
-                    strokeLastX = cx
-                    strokeLastY = cy
-                    strokeStartMs = now
-                    strokeFrames = 1
-                    strokeLastMotionMs = now
-                } else {
-                    strokeFrames++
-                    strokeLastX = cx
-                    strokeLastY = cy
-                    strokeLastMotionMs = now
+                // 轨迹超过窗口时间（缓慢起身/伸懒腰）直接重置，不触发
+                if (now - strokeStartMs > maxStrokeWindowMs) {
+                    resetStroke()
+                    return
+                }
+                val stepDx = cx - strokeLastX
+                val stepDy = cy - strokeLastY
+                if (stepDx < -0.025f) stepsLeft++
+                if (stepDx > 0.025f) stepsRight++
+                if (stepDy < -0.025f) stepsUp++
+                if (stepDy > 0.025f) stepsDown++
 
-                    // 达到足够位移即立刻响应，手感干脆不拖泥带水
-                    if (strokeFrames >= 3) {
-                        val dir = evaluateDirection(
-                            dx = strokeLastX - strokeStartX,
-                            dy = strokeLastY - strokeStartY,
-                            minDist = minSwipeDist
-                        )
-                        if (dir != null) {
-                            fireWave(dir, now)
-                        }
+                strokeFrames++
+                strokeLastX = cx
+                strokeLastY = cy
+                if (motionRatio > strokePeakRatio) strokePeakRatio = motionRatio
+                strokeLastMotionMs = now
+
+                if (strokeFrames >= 3) {
+                    val dir = evaluateStrictDirection(
+                        useProx = useProx,
+                        nearRecently = nearRecently,
+                        durationMs = (now - strokeStartMs).coerceAtLeast(1L)
+                    )
+                    if (dir != null) {
+                        fireWave(dir, now)
                     }
                 }
             }
         } else if (strokeActive) {
-            // 手挥出画面后做一次收尾判定
-            if (now - strokeLastMotionMs > 140L) {
+            if (now - strokeLastMotionMs > 120L) {
                 if (strokeFrames >= 2) {
-                    val dir = evaluateDirection(
-                        dx = strokeLastX - strokeStartX,
-                        dy = strokeLastY - strokeStartY,
-                        minDist = minSwipeDist * 0.9f
+                    val dir = evaluateStrictDirection(
+                        useProx = useProx,
+                        nearRecently = nearRecently,
+                        durationMs = (strokeLastMotionMs - strokeStartMs).coerceAtLeast(1L)
                     )
                     if (dir != null) {
                         fireWave(dir, now)
@@ -505,20 +598,78 @@ class AirWaveGestureDetector(
         }
     }
 
-    private fun evaluateDirection(dx: Float, dy: Float, minDist: Float): AirWaveDirection? {
+    private fun evaluateStrictDirection(
+        useProx: Boolean,
+        nearRecently: Boolean,
+        durationMs: Long
+    ): AirWaveDirection? {
+        // 双保险：若开启红外近距守卫且本机支持距离传感器，则必须手掌贴近掠过才允许触发
+        if (useProx && !nearRecently) return null
+
+        val dx = strokeLastX - strokeStartX
+        val dy = strokeLastY - strokeStartY
         val absX = abs(dx)
         val absY = abs(dy)
+
+        val minDist = if (useProx) {
+            when (sensitivity) {
+                0 -> 0.28f
+                2 -> 0.18f
+                else -> 0.23f
+            }
+        } else {
+            // 纯视觉模式要求大幅度跨屏挥手 + 足够速度 + 明显近景覆盖，杜绝站起/侧身误触
+            when (sensitivity) {
+                0 -> 0.44f
+                2 -> 0.32f
+                else -> 0.38f
+            }
+        }
+
+        val minPeakRatio = if (useProx) 0.10f else when (sensitivity) {
+            0 -> 0.24f
+            2 -> 0.15f
+            else -> 0.19f
+        }
+        if (strokePeakRatio < minPeakRatio) return null
+
+        // 速度门槛（纯视觉模式要求快速挥过，缓慢起身会被直接拦截）
+        if (!useProx && durationMs > 380L) return null
+        val speedX = absX * 1000f / durationMs.toFloat()
+        val speedY = absY * 1000f / durationMs.toFloat()
+        val minSpeed = if (useProx) 0.45f else 1.10f
+
+        val dirRatio = if (useProx) 1.35f else 1.55f
+
         return when {
-            dx <= -minDist && absX >= absY * 1.30f -> AirWaveDirection.RIGHT_TO_LEFT
-            dx >= minDist && absX >= absY * 1.30f -> AirWaveDirection.LEFT_TO_RIGHT
-            dy <= -minDist && absY >= absX * 1.30f -> AirWaveDirection.BOTTOM_TO_TOP
+            dx <= -minDist &&
+                absX >= absY * dirRatio &&
+                speedX >= minSpeed &&
+                stepsLeft >= 2 && stepsLeft > stepsRight * 2 &&
+                (useProx || (strokeStartX >= 0.48f && strokeLastX <= 0.44f)) -> {
+                AirWaveDirection.RIGHT_TO_LEFT
+            }
+            dx >= minDist &&
+                absX >= absY * dirRatio &&
+                speedX >= minSpeed &&
+                stepsRight >= 2 && stepsRight > stepsLeft * 2 &&
+                (useProx || (strokeStartX <= 0.52f && strokeLastX >= 0.56f)) -> {
+                AirWaveDirection.LEFT_TO_RIGHT
+            }
+            dy <= -minDist &&
+                absY >= absX * dirRatio &&
+                speedY >= minSpeed &&
+                stepsUp >= 2 && stepsUp > stepsDown * 2 &&
+                (useProx || (strokeStartY >= 0.55f && strokeLastY <= 0.38f)) -> {
+                AirWaveDirection.BOTTOM_TO_TOP
+            }
             else -> null
         }
     }
 
     private fun fireWave(dir: AirWaveDirection, now: Long) {
-        // 1.1 秒冷却：彻底防止挥手后“把手收回来”造成反向二次误触
-        cooldownUntilMs = now + 1100L
+        // 1.3 秒防回手冷却，防止挥完手收回时二次反向误触
+        cooldownUntilMs = now + 1300L
         resetStroke()
         mainHandler.post {
             onWave(dir)

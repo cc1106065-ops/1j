@@ -732,11 +732,11 @@ fun FocusFlowApp() {
     ) { granted ->
         if (granted) {
             updateSettings(focusSettings.copy(airWaveEnabled = true))
-            airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+            airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
             toastMessage = "前置摄像头隔空挥手感应已开启"
         } else {
             updateSettings(focusSettings.copy(airWaveEnabled = false))
-            airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+            airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
             toastMessage = "未获得摄像头权限，无法开启隔空挥手"
         }
     }
@@ -745,6 +745,7 @@ fun FocusFlowApp() {
         focusSettings.airWaveEnabled,
         focusSettings.airWaveSensitivity,
         focusSettings.airWaveFlipHorizontal,
+        focusSettings.airWaveProximityGuard,
         rootGranted
     ) {
         if (focusSettings.airWaveEnabled) {
@@ -756,12 +757,12 @@ fun FocusFlowApp() {
                     PackageManager.PERMISSION_GRANTED
             }
             if (hasCam) {
-                airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+                airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
             } else {
                 cameraPermLauncher.launch(Manifest.permission.CAMERA)
             }
         } else {
-            airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+            airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
         }
     }
 
@@ -1206,7 +1207,7 @@ fun FocusFlowApp() {
                 onToggleAirWave = { wantOn ->
                     if (!wantOn) {
                         updateSettings(focusSettings.copy(airWaveEnabled = false))
-                        airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+                        airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
                     } else {
                         appCoroutineScope.launch {
                             var hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -1218,7 +1219,7 @@ fun FocusFlowApp() {
                             }
                             if (hasCam) {
                                 updateSettings(focusSettings.copy(airWaveEnabled = true))
-                                airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal)
+                                airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
                             } else {
                                 cameraPermLauncher.launch(Manifest.permission.CAMERA)
                             }
