@@ -70,6 +70,9 @@ data class FocusSettings(
     val motionSensitivity: Int = 1, // 0=低, 1=中(推荐), 2=高
     val pokeUpActionIndex: Int = 10, // 默认从下往上戳：开关离线语音控制
     val pokeDownActionIndex: Int = 11, // 默认从上往下戳：查看今日全部日程
+    val pokeCenterActionIndex: Int = 0, // 默认戳屏幕中间/灵动岛：开关当前专注声音
+    val pokeFeedbackBeep: Boolean = true, // 轻碰触发时发出一声滴滴声
+    val pokeFeedbackVibrate: Boolean = true, // 轻碰触发时短促震动一下
     val schedulePeekDurationSec: Int = 20, // 0=不自动关闭, 10/20/30/40/60/300/600
     val showMotionStatusLight: Boolean = true, // 右上角红/黄/绿感应状态灯开关
     val autoBrightnessEnabled: Boolean = true,

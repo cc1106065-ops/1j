@@ -47,6 +47,9 @@ fun loadFocusSettings(context: Context): FocusSettings {
         motionSensitivity = p.getInt("set_motion_sens", 1).coerceIn(0, 2),
         pokeUpActionIndex = p.getInt("set_poke_up_act", 10).coerceIn(0, TouchAction.entries.lastIndex),
         pokeDownActionIndex = p.getInt("set_poke_down_act", 11).coerceIn(0, TouchAction.entries.lastIndex),
+        pokeCenterActionIndex = p.getInt("set_poke_center_act", 0).coerceIn(0, TouchAction.entries.lastIndex),
+        pokeFeedbackBeep = p.getBoolean("set_poke_fb_beep", true),
+        pokeFeedbackVibrate = p.getBoolean("set_poke_fb_vib", true),
         autoBrightnessEnabled = p.getBoolean("set_auto_bright", true),
         brightHighHour = p.getInt("set_bright_high_h", 8).coerceIn(0, 23),
         brightLowHour = p.getInt("set_bright_low_h", 21).coerceIn(0, 23),
@@ -79,6 +82,9 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_motion_sens", s.motionSensitivity)
         .putInt("set_poke_up_act", s.pokeUpActionIndex)
         .putInt("set_poke_down_act", s.pokeDownActionIndex)
+        .putInt("set_poke_center_act", s.pokeCenterActionIndex)
+        .putBoolean("set_poke_fb_beep", s.pokeFeedbackBeep)
+        .putBoolean("set_poke_fb_vib", s.pokeFeedbackVibrate)
         .putBoolean("set_auto_bright", s.autoBrightnessEnabled)
         .putInt("set_bright_high_h", s.brightHighHour)
         .putInt("set_bright_low_h", s.brightLowHour)
@@ -501,19 +507,62 @@ private fun MotionAndVoiceSection(
         }
     }
 
+    // 轻碰触发反馈开关（滴滴声 / 震动可独立开启或同时开启）
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(PanelCard)
+            .border(1.dp, Color(0xFFE8E8EE), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("轻碰触发反馈（滴滴声 & 震动）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("轻碰「滴滴」声提示", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("触发上戳/下戳/灵动岛时响一声清脆滴滴声", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.pokeFeedbackBeep,
+                onCheckedChange = { onChange(settings.copy(pokeFeedbackBeep = it)) }
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("轻碰震动反馈", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("触发时短促震动一下（已防自身震动误触发）", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.pokeFeedbackVibrate,
+                onCheckedChange = { onChange(settings.copy(pokeFeedbackVibrate = it)) }
+            )
+        }
+    }
+
     var editingDir by remember { mutableStateOf(PokeDirection.UP) }
     val upTitle = TouchAction.entries[settings.pokeUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+    val centerTitle = TouchAction.entries[settings.pokeCenterActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
     val downTitle = TouchAction.entries[settings.pokeDownActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
 
-    Text("选择方向并单独设置触发动作（15 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+    Text("选择轻碰位置并单独设置动作（15 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         listOf(
-            PokeDirection.UP to "↑ 从下往上戳：$upTitle",
-            PokeDirection.DOWN to "↓ 从上往下戳：$downTitle"
+            PokeDirection.UP to "↑ 往上戳\n$upTitle",
+            PokeDirection.CENTER to "● 灵动岛/中间\n$centerTitle",
+            PokeDirection.DOWN to "↓ 往下戳\n$downTitle"
         ).forEach { (dir, label) ->
             val active = editingDir == dir
             Box(
@@ -523,12 +572,12 @@ private fun MotionAndVoiceSection(
                     .background(if (active) PanelInk else PanelCard)
                     .border(1.dp, if (active) PanelInk else Color(0xFFDDDDDF), RoundedCornerShape(14.dp))
                     .clickable { editingDir = dir }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (active) Color.White else PanelInk,
                     maxLines = 2
@@ -537,7 +586,11 @@ private fun MotionAndVoiceSection(
         }
     }
 
-    val currentIdx = if (editingDir == PokeDirection.UP) settings.pokeUpActionIndex else settings.pokeDownActionIndex
+    val currentIdx = when (editingDir) {
+        PokeDirection.UP -> settings.pokeUpActionIndex
+        PokeDirection.CENTER -> settings.pokeCenterActionIndex
+        PokeDirection.DOWN -> settings.pokeDownActionIndex
+    }
 
     TouchAction.entries.forEachIndexed { idx, action ->
         val selected = idx == currentIdx
@@ -552,10 +605,10 @@ private fun MotionAndVoiceSection(
                     shape = RoundedCornerShape(14.dp)
                 )
                 .clickable {
-                    if (editingDir == PokeDirection.UP) {
-                        onChange(settings.copy(pokeUpActionIndex = idx))
-                    } else {
-                        onChange(settings.copy(pokeDownActionIndex = idx))
+                    when (editingDir) {
+                        PokeDirection.UP -> onChange(settings.copy(pokeUpActionIndex = idx))
+                        PokeDirection.CENTER -> onChange(settings.copy(pokeCenterActionIndex = idx))
+                        PokeDirection.DOWN -> onChange(settings.copy(pokeDownActionIndex = idx))
                     }
                 }
                 .padding(horizontal = 12.dp, vertical = 9.dp),

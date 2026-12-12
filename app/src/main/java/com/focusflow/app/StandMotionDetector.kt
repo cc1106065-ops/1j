@@ -14,7 +14,8 @@ import kotlin.math.sqrt
 
 enum class PokeDirection(val label: String) {
     UP("从下往上戳"),
-    DOWN("从上往下戳")
+    DOWN("从上往下戳"),
+    CENTER("戳中间 / 灵动岛")
 }
 
 enum class StandMotionState(val label: String) {
@@ -288,7 +289,14 @@ class StandMotionDetector(
                 }
             }
             StandMotionState.ARMED -> {
-                if (abs(aUp) >= verticalTrigger) {
+                val frontTrigger = verticalTrigger * 1.2f
+                if (abs(lz) >= frontTrigger && abs(lz) > abs(aUp) * 1.15f) {
+                    cooldownUntilMs = now + COOLDOWN_MS
+                    stillSinceMs = 0L
+                    accelMotionEma = 1.5f
+                    setState(StandMotionState.COOLDOWN)
+                    onTriggered(PokeDirection.CENTER)
+                } else if (abs(aUp) >= verticalTrigger) {
                     val dir = if (aUp > 0f) PokeDirection.UP else PokeDirection.DOWN
                     cooldownUntilMs = now + COOLDOWN_MS
                     stillSinceMs = 0L

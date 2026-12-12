@@ -527,15 +527,32 @@ fun FocusFlowApp() {
         }
     }
 
-    // 支架上下戳动作回调（区分从下往上戳 / 从上往下戳，12 种动作任意独立绑定）
+    // 支架三向轻碰动作回调（往上戳 / 往下戳 / 戳中间灵动岛，支持独立开关滴滴声与震动反馈）
     val onStandTriggeredState = rememberUpdatedState<(PokeDirection) -> Unit> { dir ->
-        val actionIdx = if (dir == PokeDirection.UP) {
-            focusSettings.pokeUpActionIndex
-        } else {
-            focusSettings.pokeDownActionIndex
+        if (focusSettings.pokeFeedbackBeep) {
+            val tickPreset = ClockTickPreset.entries[focusSettings.tickSoundIndex.coerceIn(0, ClockTickPreset.entries.lastIndex)]
+            ClockTickEngine.previewOnce(tickPreset)
+        }
+        if (focusSettings.pokeFeedbackVibrate) {
+            VibrationHelper.vibrateCustom(
+                context = context,
+                durationMs = 55,
+                gapMs = 40,
+                count = 1,
+                amplitudePercent = focusSettings.vibrateAmplitude
+            )
+        }
+        val actionIdx = when (dir) {
+            PokeDirection.UP -> focusSettings.pokeUpActionIndex
+            PokeDirection.DOWN -> focusSettings.pokeDownActionIndex
+            PokeDirection.CENTER -> focusSettings.pokeCenterActionIndex
         }
         val action = TouchAction.entries[actionIdx.coerceIn(0, TouchAction.entries.lastIndex)]
-        val prefix = if (dir == PokeDirection.UP) "↑ 往上戳" else "↓ 往下戳"
+        val prefix = when (dir) {
+            PokeDirection.UP -> "↑ 往上戳"
+            PokeDirection.DOWN -> "↓ 往下戳"
+            PokeDirection.CENTER -> "● 灵动岛轻戳"
+        }
         when (action) {
             TouchAction.TOGGLE_SOUND -> {
                 val p = FocusSoundPreset.entries[focusSettings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
@@ -952,6 +969,7 @@ fun FocusFlowApp() {
                 showMotionStatusLight = focusSettings.showMotionStatusLight,
                 syncedNowMs = syncedNowMs,
                 weatherText = weatherText,
+                onCenterIslandTap = { onStandTriggeredState.value(PokeDirection.CENTER) },
                 onStartTaskEarly = { task ->
                     FocusTimerService.startManualFocus(
                         context = context,
@@ -1462,6 +1480,7 @@ fun FocusScreen(
     showMotionStatusLight: Boolean = true,
     syncedNowMs: Long = System.currentTimeMillis(),
     weatherText: String = "",
+    onCenterIslandTap: () -> Unit = {},
     onStartTaskEarly: (QueuedTask) -> Unit,
     onReturnAuto: () -> Unit
 ) {
@@ -1636,6 +1655,30 @@ fun FocusScreen(
                     fontWeight = FontWeight.Medium
                 )
             }
+        }
+
+        // 顶部居中：灵动岛轻戳胶囊（直接轻点即可触发「戳中间/灵动岛」所绑定的功能）
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp)
+                .width(108.dp)
+                .height(22.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xCC111114))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onCenterIslandTap() },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(28.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.28f))
+            )
         }
 
         // 右上角：支架轻碰防抖状态指示灯（绿=就绪 / 黄=回稳 / 紫=冷却 / 红=触屏暂停）
