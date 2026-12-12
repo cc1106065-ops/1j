@@ -333,8 +333,13 @@ fun FocusFlowApp() {
         }
     }
 
-    // 定时亮度控制：晚 21:00 自动最低(1%)，早 08:00 自动最高(100%)，支持夜间轻碰提亮 8 秒
-    LaunchedEffect(focusSettings.autoBrightnessEnabled, peekBrightUntilMs) {
+    // 定时亮度控制：支持自定义最高/最低亮度切换时段，支持夜间轻碰提亮 8 秒
+    LaunchedEffect(
+        focusSettings.autoBrightnessEnabled,
+        focusSettings.brightHighHour,
+        focusSettings.brightLowHour,
+        peekBrightUntilMs
+    ) {
         val act = context as? MainActivity ?: return@LaunchedEffect
         while (true) {
             val now = System.currentTimeMillis()
@@ -347,10 +352,10 @@ fun FocusFlowApp() {
                 act.setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
             } else {
                 val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                val target = if (h >= 21 || h < 8) 0.01f else 1.0f
-                act.setWindowBrightness(target)
+                val isHigh = isInHighBrightnessWindow(h, focusSettings.brightHighHour, focusSettings.brightLowHour)
+                act.setWindowBrightness(if (isHigh) 1.0f else 0.01f)
             }
-            delay(30_000L)
+            delay(20_000L)
         }
     }
 
@@ -424,6 +429,169 @@ fun FocusFlowApp() {
     DisposableEffect(Unit) {
         onDispose {
             motionDetector.stopListening()
+        }
+    }
+
+    // 语音指令解析与执行
+    val onVoiceCommandState = rememberUpdatedState<(String) -> Boolean> { raw ->
+        val t = raw.lowercase(Locale.ROOT).replace(" ", "")
+        when {
+            t.contains("暂停") || t.contains("停止") || t.contains("关闭声音") || t.contains("静音") -> {
+                FocusSoundEngine.stop()
+                toastMessage = "语音指令：已暂停声音"
+                true
+            }
+            t.contains("下一个") || t.contains("下一首") || t.contains("换一个") || t.contains("换声音") -> {
+                val nextIdx = (focusSettings.soundPresetIndex + 1) % FocusSoundPreset.entries.size
+                val p = FocusSoundPreset.entries[nextIdx]
+                updateSettings(focusSettings.copy(soundPresetIndex = nextIdx))
+                FocusSoundEngine.start(p)
+                toastMessage = "语音切换：${p.displayName}"
+                true
+            }
+            t.contains("阿尔法") -> {
+                val idx = FocusSoundPreset.ALPHA_10HZ.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.ALPHA_10HZ)
+                toastMessage = "语音开启：标准阿尔法波 (10Hz)"
+                true
+            }
+            t.contains("棕噪") || t.contains("暗噪") -> {
+                val idx = FocusSoundPreset.BROWN_NOISE.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.BROWN_NOISE)
+                toastMessage = "语音开启：棕噪音（暗噪音）"
+                true
+            }
+            t.contains("白噪") -> {
+                val idx = FocusSoundPreset.WHITE_NOISE.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.WHITE_NOISE)
+                toastMessage = "语音开启：白噪音"
+                true
+            }
+            t.contains("粉红") -> {
+                val idx = FocusSoundPreset.PINK_NOISE.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.PINK_NOISE)
+                toastMessage = "语音开启：粉红噪音"
+                true
+            }
+            t.contains("绿噪") -> {
+                val idx = FocusSoundPreset.GREEN_NOISE.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.GREEN_NOISE)
+                toastMessage = "语音开启：绿噪音"
+                true
+            }
+            t.contains("雨声") || t.contains("深雨") -> {
+                val idx = FocusSoundPreset.RAIN_DARK.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.RAIN_DARK)
+                toastMessage = "语音开启：深雨暗噪"
+                true
+            }
+            t.contains("伽马") || t.contains("嘎玛") -> {
+                val idx = FocusSoundPreset.GAMMA_40HZ.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.GAMMA_40HZ)
+                toastMessage = "语音开启：标准伽马波 (40Hz)"
+                true
+            }
+            t.contains("贝塔") -> {
+                val idx = FocusSoundPreset.LOW_BETA_16HZ.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.LOW_BETA_16HZ)
+                toastMessage = "语音开启：低贝塔波 (16Hz)"
+                true
+            }
+            t.contains("西塔") -> {
+                val idx = FocusSoundPreset.THETA_5HZ.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.THETA_5HZ)
+                toastMessage = "语音开启：深西塔波 (5Hz)"
+                true
+            }
+            t.contains("德尔塔") || t.contains("助眠") -> {
+                val idx = FocusSoundPreset.DELTA_2_5HZ.ordinal
+                updateSettings(focusSettings.copy(soundPresetIndex = idx))
+                FocusSoundEngine.start(FocusSoundPreset.DELTA_2_5HZ)
+                toastMessage = "语音开启：德尔塔助眠波 (2.5Hz)"
+                true
+            }
+            t.contains("播放") || t.contains("打开声音") || t.contains("开始声音") -> {
+                val p = FocusSoundPreset.entries[focusSettings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
+                FocusSoundEngine.start(p)
+                toastMessage = "语音播放：${p.displayName}"
+                true
+            }
+            t.contains("切换背景") || t.contains("换背景") || t.contains("纯黑") || t.contains("黑背景") || t.contains("白背景") -> {
+                val nextBg = if (customConfig.bgColorIndex == 1) 0 else 1
+                updateConfig(customConfig.copy(bgColorIndex = nextBg))
+                toastMessage = if (nextBg == 1) "语音切换：纯黑夜间背景" else "语音切换：默认浅色背景"
+                true
+            }
+            t.contains("下一套") || t.contains("换界面") || t.contains("换规格") -> {
+                selectedTab = 2
+                styleNextTrigger += 1
+                toastMessage = "语音切换：下一套界面规格"
+                true
+            }
+            t.contains("提亮") || t.contains("亮一点") -> {
+                peekBrightUntilMs = System.currentTimeMillis() + 8000L
+                toastMessage = "语音指令：临时提亮 8 秒"
+                true
+            }
+            t.contains("同步") || t.contains("刷新日历") -> {
+                FocusTimerService.requestRefresh(context)
+                toastMessage = "语音指令：正在同步谷歌日历…"
+                true
+            }
+            t.contains("隐藏底栏") || t.contains("显示底栏") -> {
+                dockVisible = !dockVisible
+                true
+            }
+            else -> false
+        }
+    }
+
+    val voiceManager = remember {
+        VoiceCommandManager(context) { text ->
+            onVoiceCommandState.value.invoke(text)
+        }
+    }
+    val voiceStatus by voiceManager.status.collectAsState()
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            updateSettings(focusSettings.copy(voiceEnabled = true))
+            voiceManager.setEnabled(true)
+            toastMessage = "语音控制已开启"
+        } else {
+            updateSettings(focusSettings.copy(voiceEnabled = false))
+            toastMessage = "未获得录音权限，无法开启语音控制"
+        }
+    }
+
+    LaunchedEffect(focusSettings.voiceEnabled) {
+        if (focusSettings.voiceEnabled) {
+            val hasAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (hasAudio) {
+                voiceManager.setEnabled(true)
+            } else {
+                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        } else {
+            voiceManager.setEnabled(false)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceManager.release()
         }
     }
 
@@ -553,9 +721,25 @@ fun FocusFlowApp() {
                 isLandscape = isLandscape,
                 isSoundPlaying = isSoundPlaying,
                 motionState = motionState,
+                voiceStatus = voiceStatus,
                 latestRelease = latestRelease,
                 onReleaseFound = { latestRelease = it },
                 onChange = updateSettings,
+                onToggleVoice = { wantOn ->
+                    if (!wantOn) {
+                        updateSettings(focusSettings.copy(voiceEnabled = false))
+                        voiceManager.setEnabled(false)
+                    } else {
+                        val hasAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (hasAudio) {
+                            updateSettings(focusSettings.copy(voiceEnabled = true))
+                            voiceManager.setEnabled(true)
+                        } else {
+                            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                },
                 onToggleSound = {
                     val p = FocusSoundPreset.entries[focusSettings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
                     FocusSoundEngine.toggle(p)

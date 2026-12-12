@@ -47,7 +47,7 @@ data class FocusCustomConfig(
 
 enum class TouchAction(val title: String, val desc: String) {
     TOGGLE_SOUND("开关当前专注声音", "轻碰播放所选声音，再碰停止"),
-    NEXT_SOUND("切换下一种专注声音", "依次循环切换 10 种学习声景并播放"),
+    NEXT_SOUND("切换下一种专注声音", "依次循环切换 20 种学习声景并播放"),
     TOGGLE_ALPHA("一键阿尔法波 (10Hz)", "轻碰直接开启/关闭阿尔法学习波"),
     TOGGLE_BROWN("一键棕噪音 / 暗噪音", "轻碰开启/关闭低沉暗噪音压杂念"),
     TOGGLE_NIGHT_BG("切换纯黑夜间 / 默认背景", "夜间轻碰秒切纯黑，白天切回浅色"),
@@ -59,12 +59,15 @@ enum class TouchAction(val title: String, val desc: String) {
 }
 
 data class FocusSettings(
-    val soundPresetIndex: Int = 5, // 默认阿尔法波 10Hz
+    val soundPresetIndex: Int = 9, // 默认标准阿尔法波 10Hz
     val soundVolume: Float = 0.65f,
     val motionEnabled: Boolean = true,
     val motionSensitivity: Int = 1, // 0=低, 1=中(推荐), 2=高
     val touchActionIndex: Int = 0, // 默认开关当前专注声音
-    val autoBrightnessEnabled: Boolean = true, // 21:00 最低 / 08:00 最高
+    val autoBrightnessEnabled: Boolean = true,
+    val brightHighHour: Int = 8, // 早上几点自动最高亮度 (0..23)
+    val brightLowHour: Int = 21, // 晚上几点自动最低亮度 (0..23)
+    val voiceEnabled: Boolean = false, // 语音控制开关
     val useChinaMirror: Boolean = true
 )
 

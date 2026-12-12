@@ -28,15 +28,27 @@ private val PanelSub = Color(0xFF5A5A60)
 private val PanelCard = Color(0xFFF6F6FA)
 private val PanelAccent = Color(0xFF7B61FF)
 
+fun isInHighBrightnessWindow(hour: Int, highStartHour: Int, lowStartHour: Int): Boolean {
+    if (highStartHour == lowStartHour) return true
+    return if (highStartHour < lowStartHour) {
+        hour in highStartHour until lowStartHour
+    } else {
+        hour >= highStartHour || hour < lowStartHour
+    }
+}
+
 fun loadFocusSettings(context: Context): FocusSettings {
     val p = context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
     return FocusSettings(
-        soundPresetIndex = p.getInt("set_sound_idx", 5).coerceIn(0, FocusSoundPreset.entries.lastIndex),
+        soundPresetIndex = p.getInt("set_sound_idx_v2", 9).coerceIn(0, FocusSoundPreset.entries.lastIndex),
         soundVolume = p.getFloat("set_sound_vol", 0.65f).coerceIn(0.05f, 1.0f),
         motionEnabled = p.getBoolean("set_motion_on", true),
         motionSensitivity = p.getInt("set_motion_sens", 1).coerceIn(0, 2),
         touchActionIndex = p.getInt("set_touch_act", 0).coerceIn(0, TouchAction.entries.lastIndex),
         autoBrightnessEnabled = p.getBoolean("set_auto_bright", true),
+        brightHighHour = p.getInt("set_bright_high_h", 8).coerceIn(0, 23),
+        brightLowHour = p.getInt("set_bright_low_h", 21).coerceIn(0, 23),
+        voiceEnabled = p.getBoolean("set_voice_on", false),
         useChinaMirror = p.getBoolean("set_china_mirror", true)
     )
 }
@@ -44,19 +56,22 @@ fun loadFocusSettings(context: Context): FocusSettings {
 fun saveFocusSettings(context: Context, s: FocusSettings) {
     context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
         .edit()
-        .putInt("set_sound_idx", s.soundPresetIndex)
+        .putInt("set_sound_idx_v2", s.soundPresetIndex)
         .putFloat("set_sound_vol", s.soundVolume)
         .putBoolean("set_motion_on", s.motionEnabled)
         .putInt("set_motion_sens", s.motionSensitivity)
         .putInt("set_touch_act", s.touchActionIndex)
         .putBoolean("set_auto_bright", s.autoBrightnessEnabled)
+        .putInt("set_bright_high_h", s.brightHighHour)
+        .putInt("set_bright_low_h", s.brightLowHour)
+        .putBoolean("set_voice_on", s.voiceEnabled)
         .putBoolean("set_china_mirror", s.useChinaMirror)
         .apply()
 }
 
 private enum class SettingsTab(val label: String) {
-    SOUND("专注声音"),
-    MOTION("轻碰感应"),
+    SOUND("20种声景"),
+    MOTION("轻碰与语音"),
     SYSTEM("亮度与更新")
 }
 
@@ -67,15 +82,17 @@ fun FocusSettingsPanel(
     isLandscape: Boolean,
     isSoundPlaying: Boolean,
     motionState: StandMotionState,
+    voiceStatus: String,
     latestRelease: ReleaseInfo?,
     onReleaseFound: (ReleaseInfo?) -> Unit,
     onChange: (FocusSettings) -> Unit,
+    onToggleVoice: (Boolean) -> Unit,
     onToggleSound: () -> Unit,
     onSelectSoundAndPlay: (Int) -> Unit,
     onClose: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(SettingsTab.SOUND) }
-    val maxH = if (isLandscape) 256.dp else 460.dp
+    val maxH = if (isLandscape) 260.dp else 480.dp
 
     Column(
         modifier = Modifier
@@ -88,7 +105,6 @@ fun FocusSettingsPanel(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 顶部标题栏 + 完成
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -106,7 +122,6 @@ fun FocusSettingsPanel(
             }
         }
 
-        // 3 个设置分组 Tab
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -147,10 +162,12 @@ fun FocusSettingsPanel(
                     onToggleSound = onToggleSound,
                     onSelectSoundAndPlay = onSelectSoundAndPlay
                 )
-                SettingsTab.MOTION -> MotionSettingsSection(
+                SettingsTab.MOTION -> MotionAndVoiceSection(
                     settings = settings,
                     motionState = motionState,
-                    onChange = onChange
+                    voiceStatus = voiceStatus,
+                    onChange = onChange,
+                    onToggleVoice = onToggleVoice
                 )
                 SettingsTab.SYSTEM -> SystemUpdateSection(
                     context = context,
@@ -174,7 +191,6 @@ private fun SoundSettingsSection(
 ) {
     val currentPreset = FocusSoundPreset.entries[settings.soundPresetIndex.coerceIn(0, FocusSoundPreset.entries.lastIndex)]
 
-    // 播放控制 + 音量条
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -232,7 +248,6 @@ private fun SoundSettingsSection(
         }
     }
 
-    // 10 种内置声景/脑波列表
     FocusSoundPreset.entries.forEachIndexed { idx, preset ->
         val selected = idx == settings.soundPresetIndex
         Row(
@@ -290,11 +305,43 @@ private fun SoundSettingsSection(
 }
 
 @Composable
-private fun MotionSettingsSection(
+private fun MotionAndVoiceSection(
     settings: FocusSettings,
     motionState: StandMotionState,
-    onChange: (FocusSettings) -> Unit
+    voiceStatus: String,
+    onChange: (FocusSettings) -> Unit,
+    onToggleVoice: (Boolean) -> Unit
 ) {
+    // 语音指令控制卡片
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("语音口令控制（需录音权限）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("状态：$voiceStatus", fontSize = 11.sp, color = PanelAccent, fontWeight = FontWeight.Medium)
+            }
+            Switch(
+                checked = settings.voiceEnabled,
+                onCheckedChange = onToggleVoice
+            )
+        }
+        Text(
+            text = "支持口令：「播放」「暂停」「下一个」「阿尔法波」「棕噪音」「白噪音」「伽马波」「切换背景」「下一套界面」「提亮」「同步日历」",
+            fontSize = 11.sp,
+            color = PanelSub
+        )
+    }
+
     val dotColor = when (motionState) {
         StandMotionState.ARMED -> Color(0xFF1B8A4B)
         StandMotionState.SETTLING -> Color(0xFFE68A00)
@@ -302,7 +349,7 @@ private fun MotionSettingsSection(
         StandMotionState.DISABLED -> Color(0xFF9E9EA8)
     }
 
-    // 开关 + 防抖状态指示 + 灵敏度
+    // 陀螺仪防抖感应卡片
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -318,7 +365,7 @@ private fun MotionSettingsSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("支架轻碰感应（陀螺仪防抖）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
-                Text("放上软支架静止 2.5 秒后自动就绪，触发后自动回稳防连触", fontSize = 11.sp, color = PanelSub)
+                Text("放上软支架静止 2.5 秒后就绪，触发后自动回稳防连触", fontSize = 11.sp, color = PanelSub)
             }
             Switch(
                 checked = settings.motionEnabled,
@@ -387,6 +434,48 @@ private fun MotionSettingsSection(
 }
 
 @Composable
+private fun HourAdjustRow(label: String, hour: Int, onChangeHour: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, fontSize = 12.sp, color = PanelInk, fontWeight = FontWeight.Medium)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFFDDDDDF), RoundedCornerShape(50))
+                    .clickable { onChangeHour((hour + 23) % 24) }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text("-1时", fontSize = 11.sp, color = PanelInk)
+            }
+            Text(
+                text = String.format("%02d:00", hour),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = PanelAccent
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFFDDDDDF), RoundedCornerShape(50))
+                    .clickable { onChangeHour((hour + 1) % 24) }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text("+1时", fontSize = 11.sp, color = PanelInk)
+            }
+        }
+    }
+}
+
+@Composable
 private fun SystemUpdateSection(
     context: Context,
     settings: FocusSettings,
@@ -401,21 +490,23 @@ private fun SystemUpdateSection(
     var statusText by remember { mutableStateOf("") }
 
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
-    val isNight = hour >= 21 || hour < 8
+    val inHigh = isInHighBrightnessWindow(hour, settings.brightHighHour, settings.brightLowHour)
+    val highStr = String.format("%02d:00", settings.brightHighHour)
+    val lowStr = String.format("%02d:00", settings.brightLowHour)
     val brightDesc = when {
         !settings.autoBrightnessEnabled -> "当前：跟随系统亮度"
-        isNight -> "当前：夜间最低亮度（1%）· 21:00–08:00"
-        else -> "当前：日间最高亮度（100%）· 08:00–21:00"
+        inHigh -> "当前：最高亮度（100%）· 高亮时段 $highStr–$lowStr"
+        else -> "当前：最低护眼亮度（1%）· 低亮时段 $lowStr–$highStr"
     }
 
-    // 定时自动亮度卡片
+    // 自定义时段定时自动亮度卡片
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(PanelCard)
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -424,14 +515,36 @@ private fun SystemUpdateSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("定时自动调节屏幕亮度", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
-                Text("晚 21:00 自动最低护眼，早 08:00 自动最高亮度", fontSize = 11.sp, color = PanelSub)
+                Text("自由设定最高亮度与最低亮度的切换时间", fontSize = 11.sp, color = PanelSub)
             }
             Switch(
                 checked = settings.autoBrightnessEnabled,
                 onCheckedChange = { onChange(settings.copy(autoBrightnessEnabled = it)) }
             )
         }
+
+        if (settings.autoBrightnessEnabled) {
+            HourAdjustRow("最高亮度开始时间", settings.brightHighHour) { h ->
+                onChange(settings.copy(brightHighHour = h))
+            }
+            HourAdjustRow("最低亮度开始时间", settings.brightLowHour) { h ->
+                onChange(settings.copy(brightLowHour = h))
+            }
+        }
         Text(brightDesc, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PanelAccent)
+    }
+
+    // 日历同步频率说明
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text("谷歌日历高频自动同步", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+        Text("已开启极速模式：每 2 秒刷新本地日历库，每 10 秒主动触发一次谷歌云端同步", fontSize = 11.sp, color = PanelSub)
     }
 
     // APP 内在线自动更新卡片

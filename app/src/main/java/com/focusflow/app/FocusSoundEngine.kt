@@ -16,16 +16,29 @@ enum class FocusSoundPreset(
     val category: String,
     val benefit: String
 ) {
-    WHITE_NOISE("白噪音", "噪音系", "全频均匀遮蔽环境突兀杂音"),
+    // 噪音与自然声景系（8 种）
+    WHITE_NOISE("白噪音", "噪音系", "全频均匀遮蔽突兀环境杂音"),
     PINK_NOISE("粉红噪音", "噪音系", "高频柔和护耳，适合久坐刷题背书"),
     BROWN_NOISE("棕噪音（暗噪音）", "噪音系", "低沉浑厚，强力压制脑内杂念与焦躁"),
     RAIN_DARK("深雨暗噪", "噪音系", "夜间细雨微风质感，沉浸式自习氛围"),
     GREEN_NOISE("绿噪音", "噪音系", "中频自然溪流声，缓解用眼用脑疲劳"),
-    ALPHA_10HZ("阿尔法波 (10Hz)", "脑波系", "清醒且放松，适合阅读理解与背诵记忆"),
+    BLUE_NOISE("蓝噪音（提神清噪）", "噪音系", "偏高频清爽声场，驱散午后犯困倦意"),
+    VIOLET_NOISE("紫噪音（高频屏蔽）", "噪音系", "高频集中，专门盖过空调/车流低频嗡鸣"),
+    DEEP_OCEAN("深海图书馆暗噪", "噪音系", "极低频温暖包裹感，模拟安静机舱/自习室"),
+
+    // 学习专用脑波系（12 种）
+    ALPHA_8HZ("舒曼阿尔法波 (8Hz)", "脑波系", "7.83–8Hz 舒曼频段，平复考试焦虑紧张"),
+    ALPHA_10HZ("标准阿尔法波 (10Hz)", "脑波系", "黄金学习波：清醒且放松，阅读理解与背诵"),
+    ALPHA_12HZ("高阿尔法波 (12Hz)", "脑波系", "由放松平滑进入专注，适合刚坐下启动学习"),
     SMR_14HZ("SMR 节律波 (14Hz)", "脑波系", "安定神经减少小动作，适合长时间静坐"),
-    LOW_BETA_16HZ("低贝塔波 (16Hz)", "脑波系", "提升警觉与逻辑推理，适合数学/理科解题"),
-    GAMMA_40HZ("伽马冲刺波 (40Hz)", "脑波系", "高频微振促信息整合，适合短时冲刺刷题"),
-    THETA_6HZ("西塔冥想波 (6Hz)", "脑波系", "深度放松与灵感联想，适合课间脑力恢复")
+    LOW_BETA_16HZ("低贝塔波 (16Hz)", "脑波系", "逻辑思维波：适合数学/物理/编程解题"),
+    MID_BETA_20HZ("中贝塔波 (20Hz)", "脑波系", "高效刷题波：反应敏捷，适合限时模考"),
+    HIGH_BETA_24HZ("高贝塔波 (24Hz)", "脑波系", "抗困提神波：强警觉驱困（建议短时使用）"),
+    LOW_GAMMA_32HZ("低伽马波 (32Hz)", "脑波系", "记忆整合波：促进知识点串讲与工作记忆"),
+    GAMMA_40HZ("标准伽马波 (40Hz)", "脑波系", "峰值专注波：高强度信息整合与冲刺刷题"),
+    THETA_7HZ("高西塔波 (7Hz)", "脑波系", "灵感构思波：发散思维，适合作文与写作"),
+    THETA_5HZ("深西塔波 (5Hz)", "脑波系", "课间恢复波：闭目养神 10 分钟快速回血"),
+    DELTA_2_5HZ("德尔塔助眠波 (2.5Hz)", "脑波系", "极慢低频节律，学完晚上配纯黑背景伴眠")
 }
 
 object FocusSoundEngine {
@@ -104,7 +117,8 @@ object FocusSoundEngine {
                     val wave = (sin(2.0 * PI * 528.0 * t) * 0.65 +
                         sin(2.0 * PI * 792.0 * t) * 0.25 +
                         sin(2.0 * PI * 1056.0 * t) * 0.10) * env * 0.55 * volume
-                    val s = (wave * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    val s = (wave * Short.MAX_VALUE).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                     buf[i * 2] = s
                     buf[i * 2 + 1] = s
                 }
@@ -173,12 +187,15 @@ object FocusSoundEngine {
             // Filter states
             var b0 = 0.0; var b1 = 0.0; var b2 = 0.0; var b3 = 0.0; var b4 = 0.0; var b5 = 0.0; var b6 = 0.0
             var brown = 0.0
+            var prevWhite = 0.0
+            var prevDiff = 0.0
             var greenLp = 0.0
             var greenHp = 0.0
             var rainLp = 0.0
-            var rainEnvPhase = 0.0
+            var oceanLp = 0.0
+            var swellPhase = 0.0
 
-            // Brainwave oscillator phases
+            // Brainwave oscillator phases (carrier >= 210Hz so even 2018 OPPO A3 speaker plays clearly)
             var phaseL = 0.0
             var phaseR = 0.0
             var pulsePhase = 0.0
@@ -192,7 +209,7 @@ object FocusSoundEngine {
                 for (i in 0 until framesPerChunk) {
                     val white = rng.nextDouble() * 2.0 - 1.0
 
-                    // Paul Kellet pink noise filter
+                    // Pink noise
                     b0 = 0.99886 * b0 + white * 0.0555179
                     b1 = 0.99332 * b1 + white * 0.0750759
                     b2 = 0.96900 * b2 + white * 0.1538520
@@ -202,9 +219,15 @@ object FocusSoundEngine {
                     val pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11
                     b6 = white * 0.115926
 
-                    // Brown / dark noise leaky integrator
+                    // Brown / dark noise
                     brown = (brown + 0.02 * white) / 1.02
                     val brownOut = (brown * 3.2).coerceIn(-1.0, 1.0)
+
+                    // Blue & Violet noise (differentiated white)
+                    val diff1 = white - prevWhite
+                    val diff2 = diff1 - prevDiff
+                    prevWhite = white
+                    prevDiff = diff1
 
                     var left: Double
                     var right: Double
@@ -212,48 +235,63 @@ object FocusSoundEngine {
                     when (preset) {
                         FocusSoundPreset.WHITE_NOISE -> {
                             val s = white * 0.22
-                            left = s
-                            right = s
+                            left = s; right = s
                         }
                         FocusSoundPreset.PINK_NOISE -> {
                             val s = pink * 0.65
-                            left = s
-                            right = s
+                            left = s; right = s
                         }
                         FocusSoundPreset.BROWN_NOISE -> {
                             val s = brownOut * 0.72
-                            left = s
-                            right = s
+                            left = s; right = s
                         }
                         FocusSoundPreset.RAIN_DARK -> {
                             rainLp += 0.065 * (pink - rainLp)
-                            rainEnvPhase += twoPi * 0.11 / SAMPLE_RATE
-                            if (rainEnvPhase > twoPi) rainEnvPhase -= twoPi
-                            val swell = 0.82 + 0.18 * sin(rainEnvPhase)
+                            swellPhase += twoPi * 0.11 / SAMPLE_RATE
+                            if (swellPhase > twoPi) swellPhase -= twoPi
+                            val swell = 0.82 + 0.18 * sin(swellPhase)
                             val drop = if (rng.nextDouble() < 0.0008) (rng.nextDouble() - 0.5) * 0.35 else 0.0
                             val s = (rainLp * 0.95 + brownOut * 0.25 + drop) * swell * 0.65
-                            left = s
-                            right = s
+                            left = s; right = s
                         }
                         FocusSoundPreset.GREEN_NOISE -> {
-                            // Mid-band focused (~500Hz) soothing nature bed
                             greenLp += 0.10 * (white - greenLp)
                             greenHp += 0.018 * (greenLp - greenHp)
                             val s = (greenLp - greenHp) * 1.15
-                            left = s
-                            right = s
+                            left = s; right = s
                         }
-                        FocusSoundPreset.ALPHA_10HZ,
-                        FocusSoundPreset.SMR_14HZ,
-                        FocusSoundPreset.LOW_BETA_16HZ,
-                        FocusSoundPreset.GAMMA_40HZ,
-                        FocusSoundPreset.THETA_6HZ -> {
+                        FocusSoundPreset.BLUE_NOISE -> {
+                            val s = (diff1 * 0.14).coerceIn(-1.0, 1.0)
+                            left = s; right = s
+                        }
+                        FocusSoundPreset.VIOLET_NOISE -> {
+                            val s = (diff2 * 0.09).coerceIn(-1.0, 1.0)
+                            left = s; right = s
+                        }
+                        FocusSoundPreset.DEEP_OCEAN -> {
+                            oceanLp += 0.012 * (brownOut - oceanLp)
+                            swellPhase += twoPi * 0.07 / SAMPLE_RATE
+                            if (swellPhase > twoPi) swellPhase -= twoPi
+                            val swell = 0.78 + 0.22 * sin(swellPhase)
+                            val s = (oceanLp * 1.45) * swell
+                            left = s; right = s
+                        }
+                        else -> {
+                            // 12 种学习专用脑波：载波 220Hz–320Hz（适配手机外放扬声器与耳机）+ 双耳差频 + 等时脉冲调幅
                             val (carrierHz, beatHz) = when (preset) {
-                                FocusSoundPreset.ALPHA_10HZ -> 210.0 to 10.0
-                                FocusSoundPreset.SMR_14HZ -> 220.0 to 14.0
-                                FocusSoundPreset.LOW_BETA_16HZ -> 240.0 to 16.0
-                                FocusSoundPreset.GAMMA_40HZ -> 260.0 to 40.0
-                                else -> 174.0 to 6.0
+                                FocusSoundPreset.ALPHA_8HZ -> 216.0 to 8.0
+                                FocusSoundPreset.ALPHA_10HZ -> 224.0 to 10.0
+                                FocusSoundPreset.ALPHA_12HZ -> 232.0 to 12.0
+                                FocusSoundPreset.SMR_14HZ -> 240.0 to 14.0
+                                FocusSoundPreset.LOW_BETA_16HZ -> 252.0 to 16.0
+                                FocusSoundPreset.MID_BETA_20HZ -> 264.0 to 20.0
+                                FocusSoundPreset.HIGH_BETA_24HZ -> 280.0 to 24.0
+                                FocusSoundPreset.LOW_GAMMA_32HZ -> 296.0 to 32.0
+                                FocusSoundPreset.GAMMA_40HZ -> 312.0 to 40.0
+                                FocusSoundPreset.THETA_7HZ -> 208.0 to 7.0
+                                FocusSoundPreset.THETA_5HZ -> 200.0 to 5.0
+                                FocusSoundPreset.DELTA_2_5HZ -> 196.0 to 2.5
+                                else -> 224.0 to 10.0
                             }
                             phaseL += twoPi * carrierHz / SAMPLE_RATE
                             phaseR += twoPi * (carrierHz + beatHz) / SAMPLE_RATE
@@ -262,11 +300,10 @@ object FocusSoundEngine {
                             if (phaseR > twoPi) phaseR -= twoPi
                             if (pulsePhase > twoPi) pulsePhase -= twoPi
 
-                            // Stereo binaural + gentle isochronic AM so both headphones and stand speaker work
-                            val isoEnv = 0.72 + 0.28 * sin(pulsePhase)
-                            val bed = (brownOut * 0.32 + pink * 0.22)
-                            left = bed + sin(phaseL) * 0.20 * isoEnv
-                            right = bed + sin(phaseR) * 0.20 * isoEnv
+                            val isoEnv = 0.68 + 0.32 * sin(pulsePhase)
+                            val bed = (brownOut * 0.30 + pink * 0.20)
+                            left = bed + sin(phaseL) * 0.22 * isoEnv
+                            right = bed + sin(phaseR) * 0.22 * isoEnv
                         }
                     }
 

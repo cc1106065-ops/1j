@@ -234,8 +234,8 @@ class FocusTimerService : Service() {
                         cachedQueue = CalendarHelper.toQueuedTasks(freshEvents)
                     }
 
-                    // 每 20 秒按实际日历账号主动请求一次系统谷歌日历同步
-                    if (tick % 20L == 0L) {
+                    // 每 10 秒按实际日历账号主动请求一次系统谷歌日历同步（极速模式）
+                    if (tick % 10L == 0L) {
                         withContext(Dispatchers.IO) {
                             CalendarHelper.requestSystemSync(applicationContext)
                         }
