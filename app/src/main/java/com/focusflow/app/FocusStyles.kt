@@ -40,22 +40,37 @@ data class SwatchColor(
     val color: Color
 )
 
-// 10 种高对比度文字/主色
+// 全色系元素文字 / 进度条颜色（白天浅底 & 夜间纯黑底均可高对比显示）
 val CustomFgPalette = listOf(
+    SwatchColor("纯白", Color(0xFFFFFFFF)),
+    SwatchColor("柔白", Color(0xFFE5E5EA)),
+    SwatchColor("浅灰", Color(0xFFA1A1AA)),
     SwatchColor("极黑", Color(0xFF111111)),
     SwatchColor("深咖", Color(0xFF24160D)),
-    SwatchColor("烘焙棕", Color(0xFF6B3E1D)),
-    SwatchColor("朱砂红", Color(0xFFC93B2B)),
-    SwatchColor("博朗橙", Color(0xFFD95304)),
-    SwatchColor("森林绿", Color(0xFF1B5E3A)),
-    SwatchColor("藏青蓝", Color(0xFF1D3E8A)),
-    SwatchColor("薰衣草", Color(0xFF6D52E8)),
-    SwatchColor("石墨灰", Color(0xFF3F434A)),
-    SwatchColor("纯白", Color(0xFFFFFFFF))
+    SwatchColor("烘焙棕", Color(0xFF7B4B27)),
+    SwatchColor("朱砂红", Color(0xFFE53935)),
+    SwatchColor("珊瑚红", Color(0xFFFF6B6B)),
+    SwatchColor("博朗橙", Color(0xFFFF7A00)),
+    SwatchColor("琥珀黄", Color(0xFFF5B400)),
+    SwatchColor("柠檬黄", Color(0xFFFFE066)),
+    SwatchColor("森林绿", Color(0xFF1B7A46)),
+    SwatchColor("薄荷绿", Color(0xFF34D399)),
+    SwatchColor("青碧色", Color(0xFF06B6D4)),
+    SwatchColor("藏青蓝", Color(0xFF1D4ED8)),
+    SwatchColor("天空蓝", Color(0xFF60A5FA)),
+    SwatchColor("薰衣草", Color(0xFF8B5CF6)),
+    SwatchColor("樱花粉", Color(0xFFF472B6))
 )
 
-// 10 种高对比度日间背景色（白 / 暖纸 / 咖啡 / 护眼浅色系）
+// 全色系背景色（含夜间纯黑/炭黑/午夜蓝/深咖黑 + 白天白/纸/咖啡/护眼彩）
 val CustomBgPalette = listOf(
+    SwatchColor("纯黑", Color(0xFF000000)),
+    SwatchColor("炭黑", Color(0xFF121214)),
+    SwatchColor("午夜蓝", Color(0xFF0B132B)),
+    SwatchColor("深咖黑", Color(0xFF1B120C)),
+    SwatchColor("深墨绿", Color(0xFF0D1F18)),
+    SwatchColor("暗酒红", Color(0xFF230E12)),
+    SwatchColor("深紫黑", Color(0xFF181126)),
     SwatchColor("纯白", Color(0xFFFFFFFF)),
     SwatchColor("暖纸白", Color(0xFFFAF7F2)),
     SwatchColor("奶杏白", Color(0xFFFFF5E8)),
@@ -63,19 +78,33 @@ val CustomBgPalette = listOf(
     SwatchColor("经典咖啡", Color(0xFFE6D2BA)),
     SwatchColor("焦糖卡其", Color(0xFFD6BA98)),
     SwatchColor("浅灰纸", Color(0xFFEEEEF2)),
-    SwatchColor("薄荷绿", Color(0xFFEBF4EC)),
-    SwatchColor("晴空蓝", Color(0xFFECF3FA)),
-    SwatchColor("浅薰衣草", Color(0xFFF2EEFC))
+    SwatchColor("薄荷浅绿", Color(0xFFEBF4EC)),
+    SwatchColor("晴空浅蓝", Color(0xFFECF3FA)),
+    SwatchColor("浅薰衣草", Color(0xFFF2EEFC)),
+    SwatchColor("柔和浅粉", Color(0xFFFCEFF4))
 )
 
-fun resolveCustomFg(config: FocusCustomConfig): Color? {
-    val idx = config.fgColorIndex - 1
+fun resolveElementColor(el: ElementStyleConfig): Color? {
+    val idx = el.colorIndex - 1
     return CustomFgPalette.getOrNull(idx)?.color
 }
 
 fun resolveCustomBg(config: FocusCustomConfig): Color? {
     val idx = config.bgColorIndex - 1
     return CustomBgPalette.getOrNull(idx)?.color
+}
+
+fun isDarkBgColor(color: Color): Boolean {
+    val lum = 0.299f * color.red + 0.587f * color.green + 0.114f * color.blue
+    return lum < 0.45f
+}
+
+private fun Modifier.elementTransform(el: ElementStyleConfig): Modifier = this.graphicsLayer {
+    val s = el.scalePercent.coerceIn(50, 200) / 100f
+    scaleX = s
+    scaleY = s
+    translationX = el.offsetX.dp.toPx()
+    translationY = el.offsetY.dp.toPx()
 }
 
 val FocusStyleList = listOf(
@@ -112,36 +141,22 @@ fun FocusStyleContent(
         targetValue = if (data.showProgress) data.progress else 0f,
         label = "styleProg_$styleIndex"
     )
-    val customBg = resolveCustomBg(config)
-    val customFg = resolveCustomFg(config)
-    val resolvedBg = customBg ?: FocusStyleList[styleIndex].bgColor
-    val scale = config.scalePercent.coerceIn(50, 150) / 100f
+    val resolvedBg = resolveCustomBg(config) ?: FocusStyleList[styleIndex].bgColor
+    val darkBg = isDarkBgColor(resolvedBg)
 
-    // 背景铺满全屏不随缩放留白边，前景内容按精确百分比缩放并按 XY 平移
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(resolvedBg)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = config.offsetX.dp.toPx()
-                    translationY = config.offsetY.dp.toPx()
-                }
-        ) {
-            when (styleIndex) {
-                0 -> Style1ClassicTriColumn(data, animatedProgress, bottomPadding, customFg)
-                1 -> Style2WhiteGiantPoster(data, animatedProgress, bottomPadding, customFg)
-                2 -> Style3LatteGiantPoster(data, animatedProgress, bottomPadding, customFg)
-                3 -> Style4BraunMinimal(data, animatedProgress, bottomPadding, customFg)
-                4 -> Style5WhiteFlipClock(data, animatedProgress, bottomPadding, customFg)
-                5 -> Style6TimeTimerPie(data, animatedProgress, bottomPadding, customFg)
-                else -> Style7CoffeeDualCards(data, animatedProgress, bottomPadding, customFg)
-            }
+        when (styleIndex) {
+            0 -> Style1ClassicTriColumn(data, animatedProgress, bottomPadding, config, darkBg)
+            1 -> Style2WhiteGiantPoster(data, animatedProgress, bottomPadding, config, darkBg)
+            2 -> Style3LatteGiantPoster(data, animatedProgress, bottomPadding, config, darkBg)
+            3 -> Style4BraunMinimal(data, animatedProgress, bottomPadding, config, darkBg)
+            4 -> Style5WhiteFlipClock(data, animatedProgress, bottomPadding, config, darkBg)
+            5 -> Style6TimeTimerPie(data, animatedProgress, bottomPadding, config, darkBg)
+            else -> Style7CoffeeDualCards(data, animatedProgress, bottomPadding, config, darkBg)
         }
     }
 }
@@ -157,10 +172,16 @@ private fun RingWidget(
     showProgress: Boolean,
     countdownText: String,
     countdownSize: TextUnit,
-    countdownColor: Color
+    countdownColor: Color,
+    ringCfg: ElementStyleConfig,
+    countdownCfg: ElementStyleConfig
 ) {
     Box(modifier = Modifier.size(ringSize), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .elementTransform(ringCfg)
+        ) {
             val strokePx = strokeDp.toPx()
             val diameter = size.minDimension - strokePx
             val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
@@ -197,6 +218,7 @@ private fun RingWidget(
             color = countdownColor,
             letterSpacing = 1.sp,
             maxLines = 1,
+            modifier = Modifier.elementTransform(countdownCfg),
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
         )
     }
@@ -208,9 +230,10 @@ private fun StackedThreeLineClock(
     minute: String,
     second: String,
     fontSize: TextUnit,
-    color: Color
+    color: Color,
+    modifier: Modifier = Modifier
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = hour,
             fontSize = fontSize,
@@ -244,11 +267,19 @@ private fun Style1ClassicTriColumn(
     data: FocusDisplayData,
     animatedProgress: Float,
     bottomPadding: Dp,
-    customFg: Color?
+    config: FocusCustomConfig,
+    darkBg: Boolean
 ) {
-    val ink = customFg ?: Color(0xFF121214)
-    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF3A3A42)
-    val accent = customFg ?: Color(0xFF7B61FF)
+    val defaultInk = if (darkBg) Color(0xFFEDEDEF) else Color(0xFF121214)
+    val defaultSub = if (darkBg) Color(0xFFA8A8B2) else Color(0xFF3A3A42)
+    val defaultAccent = if (darkBg) Color(0xFF9B8AFB) else Color(0xFF7B61FF)
+    val centerFill = if (darkBg) Color(0xFF161619) else Color(0xFFFDF0DF)
+
+    val clockColor = resolveElementColor(config.clock) ?: defaultInk
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultInk
+    val barColor = resolveElementColor(config.progressBar) ?: defaultAccent
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultSub
+    val titleColor = resolveElementColor(config.title) ?: defaultInk
 
     if (data.isLandscape) {
         Row(
@@ -264,29 +295,33 @@ private fun Style1ClassicTriColumn(
                     minute = data.clockMinute,
                     second = data.clockSecond,
                     fontSize = if (data.dockVisible) 58.sp else 68.sp,
-                    color = ink
+                    color = clockColor,
+                    modifier = Modifier.elementTransform(config.clock)
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 RingWidget(
                     ringSize = if (data.dockVisible) 232.dp else 274.dp,
                     strokeDp = 32.dp,
-                    trackColor = accent.copy(alpha = 0.16f),
-                    progressColor = accent,
-                    centerFill = Color(0xFFFDF0DF),
+                    trackColor = barColor.copy(alpha = 0.20f),
+                    progressColor = barColor,
+                    centerFill = centerFill,
                     progress = animatedProgress,
                     showProgress = data.showProgress,
                     countdownText = data.countdownText,
                     countdownSize = if (data.dockVisible) 56.sp else 66.sp,
-                    countdownColor = ink
+                    countdownColor = countdownColor,
+                    ringCfg = config.progressBar,
+                    countdownCfg = config.countdown
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = data.timeRangeLine,
                     fontSize = 25.sp,
                     fontWeight = FontWeight.Bold,
-                    color = sub,
+                    color = rangeColor,
                     maxLines = 1,
+                    modifier = Modifier.elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
@@ -300,11 +335,12 @@ private fun Style1ClassicTriColumn(
                     text = data.title,
                     fontSize = 50.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ink,
+                    color = titleColor,
                     textAlign = TextAlign.Center,
                     lineHeight = 56.sp,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.elementTransform(config.title)
                 )
             }
         }
@@ -321,30 +357,40 @@ private fun Style1ClassicTriColumn(
                 text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                 fontSize = 52.sp,
                 fontWeight = FontWeight.Bold,
-                color = ink,
+                color = clockColor,
+                modifier = Modifier.elementTransform(config.clock),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Text(text = data.title, fontSize = 42.sp, fontWeight = FontWeight.Bold, color = ink)
+            Text(
+                text = data.title,
+                fontSize = 42.sp,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                modifier = Modifier.elementTransform(config.title)
+            )
             Spacer(modifier = Modifier.height(24.dp))
             RingWidget(
                 ringSize = 300.dp,
                 strokeDp = 36.dp,
-                trackColor = accent.copy(alpha = 0.16f),
-                progressColor = accent,
-                centerFill = Color(0xFFFDF0DF),
+                trackColor = barColor.copy(alpha = 0.20f),
+                progressColor = barColor,
+                centerFill = centerFill,
                 progress = animatedProgress,
                 showProgress = data.showProgress,
                 countdownText = data.countdownText,
                 countdownSize = 72.sp,
-                countdownColor = ink
+                countdownColor = countdownColor,
+                ringCfg = config.progressBar,
+                countdownCfg = config.countdown
             )
             Spacer(modifier = Modifier.height(20.dp))
             Text(
                 text = data.timeRangeLine,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
-                color = sub,
+                color = rangeColor,
+                modifier = Modifier.elementTransform(config.timeRange),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
         }
@@ -357,11 +403,20 @@ private fun GiantPosterLayout(
     data: FocusDisplayData,
     animatedProgress: Float,
     bottomPadding: Dp,
-    inkColor: Color,
-    subColor: Color,
-    barTrack: Color,
-    barFill: Color
+    config: FocusCustomConfig,
+    defaultClockColor: Color,
+    defaultCountdownColor: Color,
+    defaultTitleColor: Color,
+    defaultRangeColor: Color,
+    defaultBarFill: Color
 ) {
+    val clockColor = resolveElementColor(config.clock) ?: defaultClockColor
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultCountdownColor
+    val titleColor = resolveElementColor(config.title) ?: defaultTitleColor
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultRangeColor
+    val barFill = resolveElementColor(config.progressBar) ?: defaultBarFill
+    val barTrack = barFill.copy(alpha = 0.20f)
+
     if (data.isLandscape) {
         Row(
             modifier = Modifier
@@ -379,8 +434,9 @@ private fun GiantPosterLayout(
                     text = data.countdownText,
                     fontSize = 122.sp,
                     fontWeight = FontWeight.Black,
-                    color = inkColor,
+                    color = countdownColor,
                     lineHeight = 122.sp,
+                    modifier = Modifier.elementTransform(config.countdown),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Spacer(modifier = Modifier.height(14.dp))
@@ -388,6 +444,7 @@ private fun GiantPosterLayout(
                     modifier = Modifier
                         .fillMaxWidth(0.9f)
                         .height(16.dp)
+                        .elementTransform(config.progressBar)
                         .clip(RoundedCornerShape(50))
                         .background(barTrack)
                 ) {
@@ -404,7 +461,8 @@ private fun GiantPosterLayout(
                     text = data.timeRangeLine,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
-                    color = subColor,
+                    color = rangeColor,
+                    modifier = Modifier.elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
@@ -418,18 +476,20 @@ private fun GiantPosterLayout(
                     text = data.title,
                     fontSize = 56.sp,
                     fontWeight = FontWeight.Black,
-                    color = inkColor,
+                    color = titleColor,
                     textAlign = TextAlign.End,
                     lineHeight = 62.sp,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.elementTransform(config.title)
                 )
                 Spacer(modifier = Modifier.height(20.dp))
                 Text(
                     text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                     fontSize = 46.sp,
                     fontWeight = FontWeight.Bold,
-                    color = subColor,
+                    color = clockColor,
+                    modifier = Modifier.elementTransform(config.clock),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
@@ -447,17 +507,25 @@ private fun GiantPosterLayout(
                 text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                 fontSize = 48.sp,
                 fontWeight = FontWeight.Bold,
-                color = subColor,
+                color = clockColor,
+                modifier = Modifier.elementTransform(config.clock),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(14.dp))
-            Text(text = data.title, fontSize = 48.sp, fontWeight = FontWeight.Black, color = inkColor)
+            Text(
+                text = data.title,
+                fontSize = 48.sp,
+                fontWeight = FontWeight.Black,
+                color = titleColor,
+                modifier = Modifier.elementTransform(config.title)
+            )
             Spacer(modifier = Modifier.height(20.dp))
             Text(
                 text = data.countdownText,
                 fontSize = 108.sp,
                 fontWeight = FontWeight.Black,
-                color = inkColor,
+                color = countdownColor,
+                modifier = Modifier.elementTransform(config.countdown),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(18.dp))
@@ -465,6 +533,7 @@ private fun GiantPosterLayout(
                 modifier = Modifier
                     .fillMaxWidth(0.9f)
                     .height(16.dp)
+                    .elementTransform(config.progressBar)
                     .clip(RoundedCornerShape(50))
                     .background(barTrack)
             ) {
@@ -481,7 +550,8 @@ private fun GiantPosterLayout(
                 text = data.timeRangeLine,
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
-                color = subColor,
+                color = rangeColor,
+                modifier = Modifier.elementTransform(config.timeRange),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
         }
@@ -493,18 +563,21 @@ private fun Style2WhiteGiantPoster(
     data: FocusDisplayData,
     animatedProgress: Float,
     bottomPadding: Dp,
-    customFg: Color?
+    config: FocusCustomConfig,
+    darkBg: Boolean
 ) {
-    val ink = customFg ?: Color(0xFF0D0D10)
-    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF3E3E48)
+    val ink = if (darkBg) Color(0xFFF2F2F5) else Color(0xFF0D0D10)
+    val sub = if (darkBg) Color(0xFFA8A8B2) else Color(0xFF3E3E48)
     GiantPosterLayout(
         data = data,
         animatedProgress = animatedProgress,
         bottomPadding = bottomPadding,
-        inkColor = ink,
-        subColor = sub,
-        barTrack = ink.copy(alpha = 0.14f),
-        barFill = ink
+        config = config,
+        defaultClockColor = sub,
+        defaultCountdownColor = ink,
+        defaultTitleColor = ink,
+        defaultRangeColor = sub,
+        defaultBarFill = ink
     )
 }
 
@@ -513,19 +586,22 @@ private fun Style3LatteGiantPoster(
     data: FocusDisplayData,
     animatedProgress: Float,
     bottomPadding: Dp,
-    customFg: Color?
+    config: FocusCustomConfig,
+    darkBg: Boolean
 ) {
-    val ink = customFg ?: Color(0xFF23150C)
-    val sub = customFg?.copy(alpha = 0.8f) ?: Color(0xFF5A3B24)
-    val fill = customFg ?: Color(0xFF6B3E1D)
+    val ink = if (darkBg) Color(0xFFF3E6D6) else Color(0xFF23150C)
+    val sub = if (darkBg) Color(0xFFCBB195) else Color(0xFF5A3B24)
+    val fill = if (darkBg) Color(0xFFD69E6B) else Color(0xFF6B3E1D)
     GiantPosterLayout(
         data = data,
         animatedProgress = animatedProgress,
         bottomPadding = bottomPadding,
-        inkColor = ink,
-        subColor = sub,
-        barTrack = fill.copy(alpha = 0.18f),
-        barFill = fill
+        config = config,
+        defaultClockColor = sub,
+        defaultCountdownColor = ink,
+        defaultTitleColor = ink,
+        defaultRangeColor = sub,
+        defaultBarFill = fill
     )
 }
 
@@ -535,12 +611,19 @@ private fun Style4BraunMinimal(
     data: FocusDisplayData,
     animatedProgress: Float,
     bottomPadding: Dp,
-    customFg: Color?
+    config: FocusCustomConfig,
+    darkBg: Boolean
 ) {
-    val ink = customFg ?: Color(0xFF111111)
-    val sub = customFg?.copy(alpha = 0.76f) ?: Color(0xFF454545)
-    val braunOrange = customFg ?: Color(0xFFE85D04)
-    val lineColor = ink.copy(alpha = 0.18f)
+    val defaultInk = if (darkBg) Color(0xFFF2F2F4) else Color(0xFF111111)
+    val defaultSub = if (darkBg) Color(0xFFA8A8B0) else Color(0xFF454545)
+    val defaultOrange = Color(0xFFE85D04)
+    val lineColor = defaultInk.copy(alpha = 0.18f)
+
+    val titleColor = resolveElementColor(config.title) ?: defaultInk
+    val clockColor = resolveElementColor(config.clock) ?: defaultInk
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultInk
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultSub
+    val barColor = resolveElementColor(config.progressBar) ?: defaultOrange
 
     if (data.isLandscape) {
         Column(
@@ -559,15 +642,17 @@ private fun Style4BraunMinimal(
                     text = data.title,
                     fontSize = 46.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ink,
+                    color = titleColor,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.elementTransform(config.title)
                 )
                 Text(
                     text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                     fontSize = 42.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ink,
+                    color = clockColor,
+                    modifier = Modifier.elementTransform(config.clock),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
@@ -583,16 +668,19 @@ private fun Style4BraunMinimal(
                     text = data.countdownText,
                     fontSize = 116.sp,
                     fontWeight = FontWeight.Black,
-                    color = ink,
+                    color = countdownColor,
                     lineHeight = 116.sp,
+                    modifier = Modifier.elementTransform(config.countdown),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Text(
                     text = data.timeRangeLine,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
-                    color = sub,
-                    modifier = Modifier.padding(bottom = 14.dp),
+                    color = rangeColor,
+                    modifier = Modifier
+                        .padding(bottom = 14.dp)
+                        .elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
@@ -601,15 +689,16 @@ private fun Style4BraunMinimal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(18.dp)
+                    .elementTransform(config.progressBar)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(ink.copy(alpha = 0.12f))
+                    .background(barColor.copy(alpha = 0.20f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(if (data.showProgress) animatedProgress.coerceIn(0f, 1f) else 0f)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(braunOrange)
+                        .background(barColor)
                 )
             }
         }
@@ -626,19 +715,27 @@ private fun Style4BraunMinimal(
                 text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                 fontSize = 46.sp,
                 fontWeight = FontWeight.Bold,
-                color = sub,
+                color = clockColor,
+                modifier = Modifier.elementTransform(config.clock),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(12.dp))
             Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(lineColor))
             Spacer(modifier = Modifier.height(18.dp))
-            Text(text = data.title, fontSize = 44.sp, fontWeight = FontWeight.Bold, color = ink)
+            Text(
+                text = data.title,
+                fontSize = 44.sp,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                modifier = Modifier.elementTransform(config.title)
+            )
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = data.countdownText,
                 fontSize = 104.sp,
                 fontWeight = FontWeight.Black,
-                color = ink,
+                color = countdownColor,
+                modifier = Modifier.elementTransform(config.countdown),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(18.dp))
@@ -646,15 +743,16 @@ private fun Style4BraunMinimal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(18.dp)
+                    .elementTransform(config.progressBar)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(ink.copy(alpha = 0.12f))
+                    .background(barColor.copy(alpha = 0.20f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(if (data.showProgress) animatedProgress.coerceIn(0f, 1f) else 0f)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(braunOrange)
+                        .background(barColor)
                 )
             }
             Spacer(modifier = Modifier.height(16.dp))
@@ -662,23 +760,34 @@ private fun Style4BraunMinimal(
                 text = data.timeRangeLine,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
-                color = sub,
+                color = rangeColor,
+                modifier = Modifier.elementTransform(config.timeRange),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
         }
     }
 }
 
-// ==================== 规格 5：白底翻页时钟 ====================
+// ==================== 规格 5：翻页时钟 ====================
 @Composable
-private fun LightFlipCard(text: String, widthDp: Dp, heightDp: Dp, fontSize: TextUnit, textColor: Color) {
+private fun LightFlipCard(
+    text: String,
+    widthDp: Dp,
+    heightDp: Dp,
+    fontSize: TextUnit,
+    textColor: Color,
+    darkBg: Boolean
+) {
+    val cardBg = if (darkBg) Color(0xFF1A1A1E) else Color.White
+    val borderCol = if (darkBg) Color(0xFF2E2E34) else Color(0xFFDED8CE)
+    val seamCol = if (darkBg) Color(0xFF0A0A0C) else Color(0xFFE8E2D9)
     Box(
         modifier = Modifier
             .width(widthDp)
             .height(heightDp)
             .clip(RoundedCornerShape(22.dp))
-            .background(Color.White)
-            .border(1.5.dp, Color(0xFFDED8CE), RoundedCornerShape(22.dp)),
+            .background(cardBg)
+            .border(1.5.dp, borderCol, RoundedCornerShape(22.dp)),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -692,7 +801,7 @@ private fun LightFlipCard(text: String, widthDp: Dp, heightDp: Dp, fontSize: Tex
             modifier = Modifier
                 .fillMaxWidth()
                 .height(2.5.dp)
-                .background(Color(0xFFE8E2D9))
+                .background(seamCol)
         )
     }
 }
@@ -702,11 +811,18 @@ private fun Style5WhiteFlipClock(
     data: FocusDisplayData,
     animatedProgress: Float,
     bottomPadding: Dp,
-    customFg: Color?
+    config: FocusCustomConfig,
+    darkBg: Boolean
 ) {
-    val ink = customFg ?: Color(0xFF181614)
-    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF524B42)
-    val accent = customFg ?: Color(0xFF8C4A22)
+    val defaultInk = if (darkBg) Color(0xFFF0F0F2) else Color(0xFF181614)
+    val defaultSub = if (darkBg) Color(0xFFA8A8B2) else Color(0xFF524B42)
+    val defaultAccent = if (darkBg) Color(0xFFFF8C42) else Color(0xFF8C4A22)
+
+    val clockColor = resolveElementColor(config.clock) ?: defaultInk
+    val barColor = resolveElementColor(config.progressBar) ?: defaultInk
+    val titleColor = resolveElementColor(config.title) ?: defaultInk
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultAccent
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultSub
 
     Column(
         modifier = Modifier
@@ -717,15 +833,16 @@ private fun Style5WhiteFlipClock(
         verticalArrangement = Arrangement.Center
     ) {
         Row(
+            modifier = Modifier.elementTransform(config.clock),
             horizontalArrangement = Arrangement.spacedBy(if (data.isLandscape) 16.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val w = if (data.isLandscape) 152.dp else 104.dp
             val h = if (data.isLandscape) 148.dp else 116.dp
             val fs = if (data.isLandscape) 86.sp else 58.sp
-            LightFlipCard(data.clockHour, w, h, fs, ink)
-            LightFlipCard(data.clockMinute, w, h, fs, ink)
-            LightFlipCard(data.clockSecond, w, h, fs, ink)
+            LightFlipCard(data.clockHour, w, h, fs, clockColor, darkBg)
+            LightFlipCard(data.clockMinute, w, h, fs, clockColor, darkBg)
+            LightFlipCard(data.clockSecond, w, h, fs, clockColor, darkBg)
         }
 
         Spacer(modifier = Modifier.height(if (data.isLandscape) 20.dp else 28.dp))
@@ -734,15 +851,16 @@ private fun Style5WhiteFlipClock(
             modifier = Modifier
                 .fillMaxWidth(if (data.isLandscape) 0.74f else 0.92f)
                 .height(14.dp)
+                .elementTransform(config.progressBar)
                 .clip(RoundedCornerShape(50))
-                .background(ink.copy(alpha = 0.14f))
+                .background(barColor.copy(alpha = 0.20f))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(if (data.showProgress) animatedProgress.coerceIn(0f, 1f) else 0f)
                     .clip(RoundedCornerShape(50))
-                    .background(ink)
+                    .background(barColor)
             )
         }
 
@@ -753,30 +871,45 @@ private fun Style5WhiteFlipClock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(26.dp)
             ) {
-                Text(text = data.title, fontSize = 42.sp, fontWeight = FontWeight.Bold, color = ink)
+                Text(
+                    text = data.title,
+                    fontSize = 42.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    modifier = Modifier.elementTransform(config.title)
+                )
                 Text(
                     text = data.countdownText,
                     fontSize = 52.sp,
                     fontWeight = FontWeight.Black,
-                    color = accent,
+                    color = countdownColor,
+                    modifier = Modifier.elementTransform(config.countdown),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Text(
                     text = data.timeRangeLine,
                     fontSize = 25.sp,
                     fontWeight = FontWeight.Bold,
-                    color = sub,
+                    color = rangeColor,
+                    modifier = Modifier.elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
         } else {
-            Text(text = data.title, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = ink)
+            Text(
+                text = data.title,
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                modifier = Modifier.elementTransform(config.title)
+            )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = data.countdownText,
                 fontSize = 66.sp,
                 fontWeight = FontWeight.Black,
-                color = accent,
+                color = countdownColor,
+                modifier = Modifier.elementTransform(config.countdown),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -784,7 +917,8 @@ private fun Style5WhiteFlipClock(
                 text = data.timeRangeLine,
                 fontSize = 25.sp,
                 fontWeight = FontWeight.Bold,
-                color = sub,
+                color = rangeColor,
+                modifier = Modifier.elementTransform(config.timeRange),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
         }
@@ -798,12 +932,16 @@ private fun TimeTimerDial(
     progress: Float,
     showProgress: Boolean,
     pieColor: Color,
-    borderColor: Color
+    borderColor: Color,
+    darkBg: Boolean,
+    modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = Modifier.size(dialSize)) {
+    val dialFace = if (darkBg) Color(0xFF1A1A1D) else Color(0xFFF3F3F0)
+    val knobFill = if (darkBg) Color(0xFF0E0E10) else Color.White
+    Canvas(modifier = modifier.size(dialSize)) {
         val radius = size.minDimension / 2f
         val center = Offset(size.width / 2f, size.height / 2f)
-        drawCircle(color = Color(0xFFF3F3F0), radius = radius, center = center)
+        drawCircle(color = dialFace, radius = radius, center = center)
         drawCircle(
             color = borderColor,
             radius = radius - 3.dp.toPx(),
@@ -822,7 +960,7 @@ private fun TimeTimerDial(
                 size = Size(size.width - pad * 2, size.height - pad * 2)
             )
         }
-        drawCircle(color = Color.White, radius = radius * 0.22f, center = center)
+        drawCircle(color = knobFill, radius = radius * 0.22f, center = center)
         drawCircle(
             color = borderColor,
             radius = radius * 0.22f,
@@ -837,11 +975,18 @@ private fun Style6TimeTimerPie(
     data: FocusDisplayData,
     animatedProgress: Float,
     bottomPadding: Dp,
-    customFg: Color?
+    config: FocusCustomConfig,
+    darkBg: Boolean
 ) {
-    val ink = customFg ?: Color(0xFF141414)
-    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF45454C)
-    val pie = customFg ?: Color(0xFFD94832)
+    val defaultInk = if (darkBg) Color(0xFFF0F0F2) else Color(0xFF141414)
+    val defaultSub = if (darkBg) Color(0xFFA8A8B2) else Color(0xFF45454C)
+    val defaultPie = Color(0xFFD94832)
+
+    val pieColor = resolveElementColor(config.progressBar) ?: defaultPie
+    val titleColor = resolveElementColor(config.title) ?: defaultInk
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultPie
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultSub
+    val clockColor = resolveElementColor(config.clock) ?: defaultInk
 
     if (data.isLandscape) {
         Row(
@@ -856,8 +1001,10 @@ private fun Style6TimeTimerPie(
                 dialSize = if (data.dockVisible) 244.dp else 284.dp,
                 progress = animatedProgress,
                 showProgress = data.showProgress,
-                pieColor = pie,
-                borderColor = ink
+                pieColor = pieColor,
+                borderColor = defaultInk,
+                darkBg = darkBg,
+                modifier = Modifier.elementTransform(config.progressBar)
             )
             Column(
                 horizontalAlignment = Alignment.Start,
@@ -868,17 +1015,19 @@ private fun Style6TimeTimerPie(
                     text = data.title,
                     fontSize = 46.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ink,
+                    color = titleColor,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.elementTransform(config.title)
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = data.countdownText,
                     fontSize = 96.sp,
                     fontWeight = FontWeight.Black,
-                    color = pie,
+                    color = countdownColor,
                     lineHeight = 96.sp,
+                    modifier = Modifier.elementTransform(config.countdown),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -886,7 +1035,8 @@ private fun Style6TimeTimerPie(
                     text = data.timeRangeLine,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
-                    color = sub,
+                    color = rangeColor,
+                    modifier = Modifier.elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -894,7 +1044,8 @@ private fun Style6TimeTimerPie(
                     text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                     fontSize = 36.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ink,
+                    color = clockColor,
+                    modifier = Modifier.elementTransform(config.clock),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
@@ -912,25 +1063,35 @@ private fun Style6TimeTimerPie(
                 text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                 fontSize = 48.sp,
                 fontWeight = FontWeight.Bold,
-                color = ink,
+                color = clockColor,
+                modifier = Modifier.elementTransform(config.clock),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Text(text = data.title, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = ink)
+            Text(
+                text = data.title,
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                modifier = Modifier.elementTransform(config.title)
+            )
             Spacer(modifier = Modifier.height(22.dp))
             TimeTimerDial(
                 dialSize = 264.dp,
                 progress = animatedProgress,
                 showProgress = data.showProgress,
-                pieColor = pie,
-                borderColor = ink
+                pieColor = pieColor,
+                borderColor = defaultInk,
+                darkBg = darkBg,
+                modifier = Modifier.elementTransform(config.progressBar)
             )
             Spacer(modifier = Modifier.height(18.dp))
             Text(
                 text = data.countdownText,
                 fontSize = 72.sp,
                 fontWeight = FontWeight.Black,
-                color = pie,
+                color = countdownColor,
+                modifier = Modifier.elementTransform(config.countdown),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -938,7 +1099,8 @@ private fun Style6TimeTimerPie(
                 text = data.timeRangeLine,
                 fontSize = 25.sp,
                 fontWeight = FontWeight.Bold,
-                color = sub,
+                color = rangeColor,
+                modifier = Modifier.elementTransform(config.timeRange),
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
         }
@@ -951,12 +1113,20 @@ private fun Style7CoffeeDualCards(
     data: FocusDisplayData,
     animatedProgress: Float,
     bottomPadding: Dp,
-    customFg: Color?
+    config: FocusCustomConfig,
+    darkBg: Boolean
 ) {
-    val card = Color(0xFFFDF9F3)
-    val espresso = customFg ?: Color(0xFF24160D)
-    val roast = customFg ?: Color(0xFF7B4B27)
-    val sub = customFg?.copy(alpha = 0.78f) ?: Color(0xFF5D402B)
+    val card = if (darkBg) Color(0xFF17171B) else Color(0xFFFDF9F3)
+    val centerFill = if (darkBg) Color(0xFF101013) else Color(0xFFF8F1E7)
+    val defaultEspresso = if (darkBg) Color(0xFFF3E6D6) else Color(0xFF24160D)
+    val defaultRoast = if (darkBg) Color(0xFFD69E6B) else Color(0xFF7B4B27)
+    val defaultSub = if (darkBg) Color(0xFFA8A098) else Color(0xFF5D402B)
+
+    val clockColor = resolveElementColor(config.clock) ?: defaultEspresso
+    val titleColor = resolveElementColor(config.title) ?: defaultRoast
+    val barColor = resolveElementColor(config.progressBar) ?: defaultRoast
+    val countdownColor = resolveElementColor(config.countdown) ?: defaultEspresso
+    val rangeColor = resolveElementColor(config.timeRange) ?: defaultSub
 
     if (data.isLandscape) {
         Row(
@@ -981,8 +1151,9 @@ private fun Style7CoffeeDualCards(
                     text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                     fontSize = 62.sp,
                     fontWeight = FontWeight.Black,
-                    color = espresso,
+                    color = clockColor,
                     maxLines = 1,
+                    modifier = Modifier.elementTransform(config.clock),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Spacer(modifier = Modifier.height(18.dp))
@@ -990,10 +1161,11 @@ private fun Style7CoffeeDualCards(
                     text = data.title,
                     fontSize = 48.sp,
                     fontWeight = FontWeight.Bold,
-                    color = roast,
+                    color = titleColor,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.elementTransform(config.title)
                 )
             }
 
@@ -1010,21 +1182,24 @@ private fun Style7CoffeeDualCards(
                 RingWidget(
                     ringSize = if (data.dockVisible) 196.dp else 228.dp,
                     strokeDp = 26.dp,
-                    trackColor = roast.copy(alpha = 0.16f),
-                    progressColor = roast,
-                    centerFill = Color(0xFFF8F1E7),
+                    trackColor = barColor.copy(alpha = 0.20f),
+                    progressColor = barColor,
+                    centerFill = centerFill,
                     progress = animatedProgress,
                     showProgress = data.showProgress,
                     countdownText = data.countdownText,
                     countdownSize = if (data.dockVisible) 50.sp else 58.sp,
-                    countdownColor = espresso
+                    countdownColor = countdownColor,
+                    ringCfg = config.progressBar,
+                    countdownCfg = config.countdown
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = data.timeRangeLine,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = sub,
+                    color = rangeColor,
+                    modifier = Modifier.elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
@@ -1050,11 +1225,18 @@ private fun Style7CoffeeDualCards(
                     text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                     fontSize = 54.sp,
                     fontWeight = FontWeight.Black,
-                    color = espresso,
+                    color = clockColor,
+                    modifier = Modifier.elementTransform(config.clock),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(text = data.title, fontSize = 38.sp, fontWeight = FontWeight.Bold, color = roast)
+                Text(
+                    text = data.title,
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    modifier = Modifier.elementTransform(config.title)
+                )
             }
             Column(
                 modifier = Modifier
@@ -1069,21 +1251,24 @@ private fun Style7CoffeeDualCards(
                 RingWidget(
                     ringSize = 250.dp,
                     strokeDp = 28.dp,
-                    trackColor = roast.copy(alpha = 0.16f),
-                    progressColor = roast,
-                    centerFill = Color(0xFFF8F1E7),
+                    trackColor = barColor.copy(alpha = 0.20f),
+                    progressColor = barColor,
+                    centerFill = centerFill,
                     progress = animatedProgress,
                     showProgress = data.showProgress,
                     countdownText = data.countdownText,
                     countdownSize = 62.sp,
-                    countdownColor = espresso
+                    countdownColor = countdownColor,
+                    ringCfg = config.progressBar,
+                    countdownCfg = config.countdown
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = data.timeRangeLine,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = sub,
+                    color = rangeColor,
+                    modifier = Modifier.elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }

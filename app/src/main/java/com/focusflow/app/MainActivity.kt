@@ -149,26 +149,47 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun loadElementCfg(p: android.content.SharedPreferences, prefix: String): ElementStyleConfig {
+    return ElementStyleConfig(
+        scalePercent = p.getInt("${prefix}_scale", 100).coerceIn(50, 200),
+        offsetX = p.getInt("${prefix}_x", 0).coerceIn(-300, 300),
+        offsetY = p.getInt("${prefix}_y", 0).coerceIn(-300, 300),
+        colorIndex = p.getInt("${prefix}_c", 0).coerceIn(0, CustomFgPalette.size)
+    )
+}
+
+private fun saveElementCfg(
+    editor: android.content.SharedPreferences.Editor,
+    prefix: String,
+    el: ElementStyleConfig
+) {
+    editor.putInt("${prefix}_scale", el.scalePercent)
+    editor.putInt("${prefix}_x", el.offsetX)
+    editor.putInt("${prefix}_y", el.offsetY)
+    editor.putInt("${prefix}_c", el.colorIndex)
+}
+
 private fun loadCustomConfig(context: Context): FocusCustomConfig {
     val p = context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
     return FocusCustomConfig(
-        scalePercent = p.getInt("cfg_scale", 100).coerceIn(50, 150),
-        offsetX = p.getInt("cfg_off_x", 0).coerceIn(-240, 240),
-        offsetY = p.getInt("cfg_off_y", 0).coerceIn(-240, 240),
-        fgColorIndex = p.getInt("cfg_fg", 0).coerceIn(0, CustomFgPalette.size),
-        bgColorIndex = p.getInt("cfg_bg", 0).coerceIn(0, CustomBgPalette.size)
+        bgColorIndex = p.getInt("cfg_bg_v2", 0).coerceIn(0, CustomBgPalette.size),
+        clock = loadElementCfg(p, "el_clock"),
+        countdown = loadElementCfg(p, "el_cd"),
+        progressBar = loadElementCfg(p, "el_bar"),
+        timeRange = loadElementCfg(p, "el_range"),
+        title = loadElementCfg(p, "el_title")
     )
 }
 
 private fun saveCustomConfig(context: Context, cfg: FocusCustomConfig) {
-    context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE)
-        .edit()
-        .putInt("cfg_scale", cfg.scalePercent)
-        .putInt("cfg_off_x", cfg.offsetX)
-        .putInt("cfg_off_y", cfg.offsetY)
-        .putInt("cfg_fg", cfg.fgColorIndex)
-        .putInt("cfg_bg", cfg.bgColorIndex)
-        .apply()
+    val editor = context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE).edit()
+    editor.putInt("cfg_bg_v2", cfg.bgColorIndex)
+    saveElementCfg(editor, "el_clock", cfg.clock)
+    saveElementCfg(editor, "el_cd", cfg.countdown)
+    saveElementCfg(editor, "el_bar", cfg.progressBar)
+    saveElementCfg(editor, "el_range", cfg.timeRange)
+    saveElementCfg(editor, "el_title", cfg.title)
+    editor.apply()
 }
 
 private fun formatDurationSec(sec: Int): String {
@@ -418,6 +439,15 @@ fun FocusFlowApp() {
     }
 }
 
+private enum class EditTarget(val label: String) {
+    CLOCK("当前时间"),
+    COUNTDOWN("倒计时"),
+    PROGRESS("进度条"),
+    RANGE("时间段"),
+    TITLE("任务名"),
+    BACKGROUND("背景")
+}
+
 @Composable
 private fun FocusEditPanel(
     config: FocusCustomConfig,
@@ -426,101 +456,188 @@ private fun FocusEditPanel(
     onReset: () -> Unit,
     onClose: () -> Unit
 ) {
-    val maxH = if (isLandscape) 220.dp else 360.dp
+    var target by remember { mutableStateOf(EditTarget.CLOCK) }
+    val maxH = if (isLandscape) 232.dp else 380.dp
+
+    fun currentElement(): ElementStyleConfig = when (target) {
+        EditTarget.CLOCK -> config.clock
+        EditTarget.COUNTDOWN -> config.countdown
+        EditTarget.PROGRESS -> config.progressBar
+        EditTarget.RANGE -> config.timeRange
+        EditTarget.TITLE -> config.title
+        EditTarget.BACKGROUND -> ElementStyleConfig()
+    }
+
+    fun updateElement(transform: (ElementStyleConfig) -> ElementStyleConfig) {
+        val updated = when (target) {
+            EditTarget.CLOCK -> config.copy(clock = transform(config.clock))
+            EditTarget.COUNTDOWN -> config.copy(countdown = transform(config.countdown))
+            EditTarget.PROGRESS -> config.copy(progressBar = transform(config.progressBar))
+            EditTarget.RANGE -> config.copy(timeRange = transform(config.timeRange))
+            EditTarget.TITLE -> config.copy(title = transform(config.title))
+            EditTarget.BACKGROUND -> config
+        }
+        onChange(updated)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = maxH)
             .shadow(14.dp, RoundedCornerShape(24.dp))
             .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xF2FFFFFF))
+            .background(Color(0xEEFFFFFF))
             .border(1.dp, Color(0xFFE5E5EA), RoundedCornerShape(24.dp))
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        // 顶部标题栏：重置 + 完成
+        // 顶部栏：标题 + 重置当前 + 全部重置 + 完成
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("自定义排版与配色", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = InkBlack)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("自定义编辑", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = InkBlack)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CardBg)
+                        .clickable {
+                            if (target == EditTarget.BACKGROUND) {
+                                onChange(config.copy(bgColorIndex = 0))
+                            } else {
+                                updateElement { ElementStyleConfig() }
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text("重置此项", fontSize = 11.sp, color = SubGray, fontWeight = FontWeight.Medium)
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(CardBg)
                         .clickable(onClick = onReset)
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
-                    Text("重置默认", fontSize = 12.sp, color = SubGray, fontWeight = FontWeight.Medium)
+                    Text("全部重置", fontSize = 11.sp, color = SubGray, fontWeight = FontWeight.Medium)
                 }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(InkBlack)
                         .clickable(onClick = onClose)
-                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                        .padding(horizontal = 13.dp, vertical = 5.dp)
                 ) {
-                    Text("完成", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                    Text("完成", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Medium)
                 }
             }
         }
 
-        // 1. 大小缩放（精确到 1%，50% ~ 150%）
+        // 选择要调整的对象：当前时间 / 倒计时 / 进度条 / 时间段 / 任务名 / 背景
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("大小 ${config.scalePercent}%", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = InkBlack, modifier = Modifier.width(74.dp))
-            SmallPillBtn("-1%") {
-                onChange(config.copy(scalePercent = (config.scalePercent - 1).coerceIn(50, 150)))
+            EditTarget.entries.forEach { item ->
+                val selected = target == item
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) InkBlack else CardBg)
+                        .border(
+                            1.dp,
+                            if (selected) InkBlack else Color(0xFFE0E0E6),
+                            RoundedCornerShape(50)
+                        )
+                        .clickable { target = item }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = item.label,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) Color.White else InkBlack
+                    )
+                }
             }
-            Slider(
-                value = config.scalePercent.toFloat(),
-                onValueChange = { v ->
-                    onChange(config.copy(scalePercent = v.roundToInt().coerceIn(50, 150)))
-                },
-                valueRange = 50f..150f,
-                modifier = Modifier.weight(1f)
+        }
+
+        if (target == EditTarget.BACKGROUND) {
+            val bgName = if (config.bgColorIndex == 0) "跟随规格" else CustomBgPalette.getOrNull(config.bgColorIndex - 1)?.name ?: ""
+            ColorSwatchRow(
+                label = "背景($bgName)",
+                selectedIndex = config.bgColorIndex,
+                palette = CustomBgPalette,
+                onSelect = { idx -> onChange(config.copy(bgColorIndex = idx)) }
             )
-            SmallPillBtn("+1%") {
-                onChange(config.copy(scalePercent = (config.scalePercent + 1).coerceIn(50, 150)))
+            Text(
+                text = "夜间睡觉常亮推荐选「纯黑」或「炭黑」，文字会自动适配浅色显示",
+                fontSize = 11.sp,
+                color = SubGray
+            )
+        } else {
+            val el = currentElement()
+
+            // 1. 大小（50% ~ 200%，精确到 1%）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "大小 ${el.scalePercent}%",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = InkBlack,
+                    modifier = Modifier.width(68.dp)
+                )
+                SmallPillBtn("-1%") {
+                    updateElement { it.copy(scalePercent = (it.scalePercent - 1).coerceIn(50, 200)) }
+                }
+                Slider(
+                    value = el.scalePercent.toFloat(),
+                    onValueChange = { v ->
+                        updateElement { it.copy(scalePercent = v.roundToInt().coerceIn(50, 200)) }
+                    },
+                    valueRange = 50f..200f,
+                    modifier = Modifier.weight(1f)
+                )
+                SmallPillBtn("+1%") {
+                    updateElement { it.copy(scalePercent = (it.scalePercent + 1).coerceIn(50, 200)) }
+                }
             }
+
+            // 2. 位置上下左右微调
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("位置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = InkBlack, modifier = Modifier.width(34.dp))
+                SmallPillBtn("← 左") { updateElement { it.copy(offsetX = (it.offsetX - 6).coerceIn(-300, 300)) } }
+                SmallPillBtn("→ 右") { updateElement { it.copy(offsetX = (it.offsetX + 6).coerceIn(-300, 300)) } }
+                SmallPillBtn("↑ 上") { updateElement { it.copy(offsetY = (it.offsetY - 6).coerceIn(-300, 300)) } }
+                SmallPillBtn("↓ 下") { updateElement { it.copy(offsetY = (it.offsetY + 6).coerceIn(-300, 300)) } }
+                SmallPillBtn("归中") { updateElement { it.copy(offsetX = 0, offsetY = 0) } }
+                Text("(${el.offsetX},${el.offsetY})", fontSize = 11.sp, color = SubGray)
+            }
+
+            // 3. 颜色（全色系 18 色 + 默认）
+            val fgName = if (el.colorIndex == 0) "默认" else CustomFgPalette.getOrNull(el.colorIndex - 1)?.name ?: ""
+            ColorSwatchRow(
+                label = "颜色($fgName)",
+                selectedIndex = el.colorIndex,
+                palette = CustomFgPalette,
+                onSelect = { idx -> updateElement { it.copy(colorIndex = idx) } }
+            )
         }
-
-        // 2. 位置上下左右微调
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("位置", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = InkBlack, modifier = Modifier.width(40.dp))
-            SmallPillBtn("← 左") { onChange(config.copy(offsetX = (config.offsetX - 8).coerceIn(-240, 240))) }
-            SmallPillBtn("→ 右") { onChange(config.copy(offsetX = (config.offsetX + 8).coerceIn(-240, 240))) }
-            SmallPillBtn("↑ 上") { onChange(config.copy(offsetY = (config.offsetY - 8).coerceIn(-240, 240))) }
-            SmallPillBtn("↓ 下") { onChange(config.copy(offsetY = (config.offsetY + 8).coerceIn(-240, 240))) }
-            SmallPillBtn("归中") { onChange(config.copy(offsetX = 0, offsetY = 0)) }
-            Text("(${config.offsetX},${config.offsetY})", fontSize = 11.sp, color = SubGray)
-        }
-
-        // 3. 文字/主色（默认 + 10 种颜色）
-        ColorSwatchRow(
-            label = "文字颜色",
-            selectedIndex = config.fgColorIndex,
-            palette = CustomFgPalette,
-            onSelect = { idx -> onChange(config.copy(fgColorIndex = idx)) }
-        )
-
-        // 4. 背景颜色（默认 + 10 种背景色）
-        ColorSwatchRow(
-            label = "背景颜色",
-            selectedIndex = config.bgColorIndex,
-            palette = CustomBgPalette,
-            onSelect = { idx -> onChange(config.copy(bgColorIndex = idx)) }
-        )
     }
 }
 
@@ -532,10 +649,10 @@ private fun SmallPillBtn(text: String, onClick: () -> Unit) {
             .background(CardBg)
             .border(1.dp, Color(0xFFE0E0E6), RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 9.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = InkBlack)
+        Text(text, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = InkBlack)
     }
 }
 
@@ -546,25 +663,20 @@ private fun ColorSwatchRow(
     palette: List<SwatchColor>,
     onSelect: (Int) -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = label,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = InkBlack,
-            modifier = Modifier.width(62.dp)
+            color = InkBlack
         )
         Row(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 0 = 跟随规格默认
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
