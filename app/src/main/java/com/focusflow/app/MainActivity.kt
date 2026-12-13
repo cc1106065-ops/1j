@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -1053,7 +1054,7 @@ fun FocusFlowApp() {
     LaunchedEffect(focusSettings.motionEnabled, focusSettings.motionSensitivity) {
         motionDetector.updateConfig(focusSettings.motionEnabled, focusSettings.motionSensitivity)
     }
-    DisposableEffect(context, motionDetector, airWaveDetector, idleFingerDetector) {
+    DisposableEffect(context, motionDetector, Pair(airWaveDetector, idleFingerDetector)) {
         val act = context as? MainActivity
         act?.onTouchActivityState = { touching ->
             motionDetector.onScreenTouchActive(touching)
@@ -3410,7 +3411,7 @@ private fun FocusRingIcon(active: Boolean) {
 
 @Composable
 private fun RewardGiftIcon(active: Boolean) {
-    val c = if (active) Color(0xFFD97706) else InkSub
+    val c = if (active) Color(0xFFD97706) else Color(0xFF8E8E93)
     Canvas(modifier = Modifier.size(18.dp)) {
         val sw = 1.6.dp.toPx()
         // 礼盒下半部

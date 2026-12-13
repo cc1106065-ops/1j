@@ -325,10 +325,10 @@ val FocusDailyRewards: List<FocusRewardItem> = listOf(
     FocusRewardItem(
         id = "tv_episode",
         title = "看一集电视剧",
-        subtitle = "放松追剧 · 兑换后直接倒数 45 分钟",
+        subtitle = "放松追剧 · 完整看 1 集，不带负罪感（不自动倒计时）",
         cost = 1,
         costTenths = 10,
-        countdownMinutes = 45,
+        countdownMinutes = 0,
         badgeColor = Color(0xFF3B82F6)
     ),
     FocusRewardItem(

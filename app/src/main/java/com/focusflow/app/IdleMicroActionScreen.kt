@@ -517,6 +517,32 @@ data class IdleAutoCheckUndo(
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
+fun hslToComposeColor(hue: Float, saturation: Float, lightness: Float): Color {
+    val h = ((hue % 360f) + 360f) % 360f
+    val s = saturation.coerceIn(0f, 1f)
+    val l = lightness.coerceIn(0f, 1f)
+    val c = (1f - kotlin.math.abs(2f * l - 1f)) * s
+    val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+    val m = l - c / 2f
+    val r1: Float
+    val g1: Float
+    val b1: Float
+    when {
+        h < 60f -> { r1 = c; g1 = x; b1 = 0f }
+        h < 120f -> { r1 = x; g1 = c; b1 = 0f }
+        h < 180f -> { r1 = 0f; g1 = c; b1 = x }
+        h < 240f -> { r1 = 0f; g1 = x; b1 = c }
+        h < 300f -> { r1 = x; g1 = 0f; b1 = c }
+        else -> { r1 = c; g1 = 0f; b1 = x }
+    }
+    return Color(
+        red = (r1 + m).coerceIn(0f, 1f),
+        green = (g1 + m).coerceIn(0f, 1f),
+        blue = (b1 + m).coerceIn(0f, 1f),
+        alpha = 1f
+    )
+}
+
 fun buildCustomIdleTheme(
     bgHue: Float,
     bgLightness: Float,
@@ -528,10 +554,10 @@ fun buildCustomIdleTheme(
     val isLight = lBg >= 0.56f
     val satBg = if (lBg > 0.92f || lBg < 0.12f) 0.18f else 0.34f
 
-    val bg1 = Color.hsl(hBg, satBg, lBg)
-    val bg2 = Color.hsl((hBg + 14f) % 360f, (satBg + 0.06f).coerceAtMost(0.55f), (if (isLight) lBg - 0.045f else lBg + 0.055f).coerceIn(0.04f, 0.99f))
-    val accent = Color.hsl(hAcc, if (isLight) 0.78f else 0.82f, if (isLight) 0.45f else 0.62f)
-    val accent2 = Color.hsl((hAcc + 35f) % 360f, 0.72f, if (isLight) 0.44f else 0.58f)
+    val bg1 = hslToComposeColor(hBg, satBg, lBg)
+    val bg2 = hslToComposeColor((hBg + 14f) % 360f, (satBg + 0.06f).coerceAtMost(0.55f), (if (isLight) lBg - 0.045f else lBg + 0.055f).coerceIn(0.04f, 0.99f))
+    val accent = hslToComposeColor(hAcc, if (isLight) 0.78f else 0.82f, if (isLight) 0.45f else 0.62f)
+    val accent2 = hslToComposeColor((hAcc + 35f) % 360f, 0.72f, if (isLight) 0.44f else 0.58f)
 
     return if (isLight) {
         IdleMicroTheme(
@@ -548,7 +574,7 @@ fun buildCustomIdleTheme(
             panelBg = Color(0xF5FFFFFF),
             panelBorder = accent.copy(alpha = 0.22f),
             panelHeaderColor = Color(0xFF111827),
-            rowBg = Color.hsl(hBg, 0.22f, 0.96f),
+            rowBg = hslToComposeColor(hBg, 0.22f, 0.96f),
             rowDoneBg = accent.copy(alpha = 0.12f),
             rowBorder = Color(0xFFE2E8F0),
             rowDoneBorder = accent.copy(alpha = 0.55f),

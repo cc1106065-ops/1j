@@ -1095,8 +1095,8 @@ private fun SystemUpdateSection(
             )
         }
         if (settings.idleCustomColorEnabled) {
-            val previewBg = Color.hsl(settings.idleCustomBgHue, 0.30f, settings.idleCustomBgLightness)
-            val previewAcc = Color.hsl(settings.idleCustomAccentHue, 0.78f, 0.48f)
+            val previewBg = hslToComposeColor(settings.idleCustomBgHue, 0.30f, settings.idleCustomBgLightness)
+            val previewAcc = hslToComposeColor(settings.idleCustomAccentHue, 0.78f, 0.48f)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

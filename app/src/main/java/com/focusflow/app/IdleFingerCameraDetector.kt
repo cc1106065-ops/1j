@@ -145,12 +145,30 @@ class IdleFingerCameraDetector(
                 chosenFpsRange = bestFps
 
                 val streamMap = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                val sizes = streamMap?.getOutputSizes(ImageFormat.YUV_420_888) ?: emptyArray()
-                val chosenSize = sizes
-                    .filter { it.width >= 160 && it.height >= 120 }
-                    .minByOrNull { abs(it.width * it.height - 320 * 240) }
-                    ?: sizes.minByOrNull { it.width * it.height }
-                    ?: Size(320, 240)
+                val rawSizes: Array<Size>? = streamMap?.getOutputSizes(ImageFormat.YUV_420_888)
+                var chosenSize: Size? = null
+                var bestDiff = Int.MAX_VALUE
+                if (rawSizes != null) {
+                    for (sz in rawSizes) {
+                        if (sz.width >= 160 && sz.height >= 120) {
+                            val diff = abs(sz.width * sz.height - 320 * 240)
+                            if (diff < bestDiff) {
+                                bestDiff = diff
+                                chosenSize = sz
+                            }
+                        }
+                    }
+                    if (chosenSize == null && rawSizes.isNotEmpty()) {
+                        var smallest = rawSizes[0]
+                        for (sz in rawSizes) {
+                            if (sz.width * sz.height < smallest.width * smallest.height) {
+                                smallest = sz
+                            }
+                        }
+                        chosenSize = smallest
+                    }
+                }
+                val finalSize = chosenSize ?: Size(320, 240)
 
                 val thread = HandlerThread("IdleFingerCam").also { it.start() }
                 bgThread = thread
@@ -158,8 +176,8 @@ class IdleFingerCameraDetector(
                 bgHandler = handler
 
                 val reader = ImageReader.newInstance(
-                    chosenSize.width,
-                    chosenSize.height,
+                    finalSize.width,
+                    finalSize.height,
                     ImageFormat.YUV_420_888,
                     2
                 )
@@ -525,8 +543,12 @@ class IdleFingerCameraDetector(
             }
         }
         if (estimated == 0) {
-            val upper = counts.copyOfRange(0, 4).filter { it > 0 }.sorted()
+            val upper = ArrayList<Int>(4)
+            for (i in 0 until 4) {
+                if (counts[i] > 0) upper.add(counts[i])
+            }
             if (upper.isNotEmpty()) {
+                upper.sort()
                 estimated = upper[upper.size / 2]
             }
         }
