@@ -502,42 +502,79 @@ class IdleFingerCameraDetector(
             }
         }
 
-        // 在手指核心区域（上 14% ~ 42%）做 6 条水平切片统计独立手指段数，过滤细噪点与过宽手掌干扰
-        val sliceFracs = floatArrayOf(0.14f, 0.19f, 0.24f, 0.30f, 0.36f, 0.42f)
+        // 防止人脸/额头/身体误触发：
+        // 1) 轮廓高度必须足够（>= 14），且顶部不能紧贴画面最上沿（bestMinY >= 2），避免露半张脸或头顶触发
+        // 2) 面积不能超过画面 42%（人脸凑太近或大面积皮肤背景）
+        if (blobH < 14 || bestMinY < 2 || bestArea > (gridW * gridH * 42) / 100) {
+            recordFrameFinger(0, now)
+            return
+        }
+
+        // 测量下部手掌/拳头区（58%~80% 高度）的水平跨度 palmW
+        var palmWidthSum = 0
+        var palmRows = 0
+        val palmFracs = floatArrayOf(0.58f, 0.66f, 0.74f, 0.80f)
+        for (pf in palmFracs) {
+            val py = (bestMinY + (blobH * pf).toInt()).coerceIn(bestMinY, bestMaxY)
+            val pOff = py * gridW
+            var minPx = gridW
+            var maxPx = -1
+            for (px in bestMinX..bestMaxX) {
+                if (visited[pOff + px] == keepStamp) {
+                    if (px < minPx) minPx = px
+                    if (px > maxPx) maxPx = px
+                }
+            }
+            if (maxPx >= minPx) {
+                palmWidthSum += (maxPx - minPx + 1)
+                palmRows++
+            }
+        }
+        val palmW = if (palmRows > 0) palmWidthSum.toFloat() / palmRows.toFloat() else 0f
+        if (palmW < 8f) {
+            recordFrameFinger(0, now)
+            return
+        }
+
+        // 在手指核心区域（上 12% ~ 38%）做 6 条水平切片统计独立手指段数，并校验每根手指的合理宽度
+        val sliceFracs = floatArrayOf(0.12f, 0.17f, 0.22f, 0.27f, 0.32f, 0.38f)
         val counts = IntArray(sliceFracs.size)
+        val singleRunWidths = IntArray(sliceFracs.size)
         for (sIdx in sliceFracs.indices) {
             val sy = (bestMinY + (blobH * sliceFracs[sIdx]).toInt()).coerceIn(bestMinY, bestMaxY)
             val rowOff = sy * gridW
             var validRuns = 0
             var curRunLen = 0
-            var gapLen = 99
+            var maxRunLen = 0
+            var hasOversizedBlob = false
             for (sx in bestMinX..bestMaxX) {
                 val isBlob = visited[rowOff + sx] == keepStamp
                 if (isBlob) {
-                    if (curRunLen == 0) {
-                        // 只有缝隙 >= 2 像素才视为独立的新手指
-                        if (gapLen < 2 && validRuns > 0) {
-                            // 与前一段合并
-                        }
-                    }
                     curRunLen++
-                    gapLen = 0
                 } else {
                     if (curRunLen >= 2) {
-                        // 单根手指在 80 宽网格下至少占 2 像素宽
+                        if (curRunLen > 12) hasOversizedBlob = true
+                        if (curRunLen > maxRunLen) maxRunLen = curRunLen
                         validRuns++
                     }
                     curRunLen = 0
-                    gapLen++
                 }
             }
             if (curRunLen >= 2) {
+                if (curRunLen > 12) hasOversizedBlob = true
+                if (curRunLen > maxRunLen) maxRunLen = curRunLen
                 validRuns++
             }
-            counts[sIdx] = validRuns.coerceIn(0, 5)
+            // 若该行出现宽度 > 12 像素的宽块（人脸/额头/整只手掌），该行绝不计为有效手指
+            if (hasOversizedBlob) {
+                counts[sIdx] = 0
+            } else {
+                counts[sIdx] = validRuns.coerceIn(0, 5)
+                if (validRuns == 1) singleRunWidths[sIdx] = maxRunLen
+            }
         }
 
-        // 精准众数投票：取 6 条切片中出现次数最多的手指数（平票时优先采用上指区 0.19~0.30 的稳定读数）
+        // 精准众数投票：要求 6 条切片中至少 3 条完全一致
         val freq = IntArray(6)
         for (c in counts) {
             if (c in 1..5) freq[c]++
@@ -550,16 +587,29 @@ class IdleFingerCameraDetector(
                 estimated = k
             }
         }
-        // 要求至少 3 条水平切片一致确认，避免边缘抖动把 1~2 指误判为 4~5 指
         if (bestFreq < 3) {
-            // 若未达 3 条一致，仅当上指区 3 条中有 2 条一致时采用
-            val c1 = counts[1]
-            val c2 = counts[2]
-            val c3 = counts[3]
-            estimated = when {
-                c1 in 1..5 && (c1 == c2 || c1 == c3) -> c1
-                c2 in 1..5 && c2 == c3 -> c2
-                else -> 0
+            estimated = 0
+        }
+
+        // 对「1 指」施加极其严格的上细下宽指型校验，彻底杜绝坐着不动时人脸/下巴/手腕被误判为 1 指！
+        // 真正的“竖起一根食指”一定是：上方细手指（宽 <= 下方拳头宽度的 54% 且 <= 11px），下方是明显更宽的拳头
+        if (estimated == 1) {
+            var fingerWSum = 0
+            var fingerWCount = 0
+            for (i in 0 until 4) {
+                if (counts[i] == 1 && singleRunWidths[i] > 0) {
+                    fingerWSum += singleRunWidths[i]
+                    fingerWCount++
+                }
+            }
+            if (fingerWCount < 2) {
+                estimated = 0
+            } else {
+                val avgFingerW = fingerWSum.toFloat() / fingerWCount.toFloat()
+                val ratio = avgFingerW / palmW
+                if (avgFingerW > 11f || ratio > 0.54f) {
+                    estimated = 0
+                }
             }
         }
 
@@ -603,9 +653,9 @@ class IdleFingerCameraDetector(
             holdMatchFrames++
             val elapsedMs = (nowMs - holdStartMs).coerceAtLeast(0L)
             val progress = (elapsedMs.toFloat() / 1000f).coerceIn(0f, 1f)
-            if (elapsedMs >= 1000L && holdMatchFrames >= 6) {
+            if (elapsedMs >= 1000L && holdMatchFrames >= 7) {
                 val confirmed = holdFinger
-                cooldownUntilMs = nowMs + 5500L
+                cooldownUntilMs = nowMs + 8000L
                 resetHistory()
                 _state.value = IdleFingerDetectState(
                     active = true,

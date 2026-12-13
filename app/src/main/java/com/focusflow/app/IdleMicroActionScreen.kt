@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -840,6 +841,7 @@ fun IdleMicroActionScreen(
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .zIndex(50f)
                 .padding(top = 2.dp)
         ) {
             if (autoUndo != null) {
@@ -889,6 +891,8 @@ private fun IdleBottomSwitchPills(
     customColorEnabled: Boolean,
     fingerState: IdleFingerDetectState,
     pillsVisible: Boolean,
+    canUndoLast: Boolean = false,
+    onUndoLast: () -> Unit = {},
     onCycleLayout: () -> Unit,
     onCycleStyle: () -> Unit
 ) {
@@ -934,6 +938,23 @@ private fun IdleBottomSwitchPills(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+                if (canUndoLast) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x26EF4444))
+                            .border(1.dp, Color(0x88EF4444), RoundedCornerShape(50))
+                            .clickable(onClick = onUndoLast)
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "撤回 -0.1",
+                            color = Color(0xFFDC2626),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
             }
         }
@@ -1067,7 +1088,10 @@ private fun IdleLayoutClassicSplit(
                     }
                     Text(summaryText, color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
+                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
+                val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
+                if (target != null) onDecrement(target)
+            }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
             }
             IdleActionCardPanel(
                 theme = theme,
@@ -1101,7 +1125,10 @@ private fun IdleLayoutClassicSplit(
             }
             IdleActionCardPanel(theme = theme, counts = counts, totalChecks = totalChecks, modifier = Modifier.weight(1f).fillMaxWidth(), onCheckIn = onCheckIn, onDecrement = onDecrement)
             Box(modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
+                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
+                val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
+                if (target != null) onDecrement(target)
+            }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
             }
         }
     }
@@ -1261,7 +1288,10 @@ private fun IdleLayoutCenteredFiveCards(
 
         // 底部控制胶囊
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
+            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
+                val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
+                if (target != null) onDecrement(target)
+            }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
         }
     }
 }
@@ -1296,49 +1326,89 @@ private fun IdleLayoutAppleTiles(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 左侧紧凑大钟（显示完整时:分:秒 + 放大日期）
+        // 左侧超大饱满时钟区（超大 12:28 巨字 + 醒目大号彩色秒数与秒进度条 + 放大日期，彻底填满左半屏）
+        val secInt = clockS.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        val secProgress = ((secInt + 1) / 60f).coerceIn(0.02f, 1f)
         Column(
-            modifier = Modifier.weight(if (isLandscape) 0.37f else 0.40f).fillMaxHeight(),
+            modifier = Modifier.weight(if (isLandscape) 0.39f else 0.42f).fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = metaLine,
+                color = theme.metaTextColor,
+                fontSize = if (isLandscape) 17.sp else 14.sp,
+                lineHeight = if (isLandscape) 22.sp else 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
-                    text = metaLine,
-                    color = theme.metaTextColor,
-                    fontSize = if (isLandscape) 16.sp else 13.sp,
-                    lineHeight = if (isLandscape) 21.sp else 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    text = "$clockH:$clockM",
+                    color = theme.clockMainColor,
+                    fontSize = if (isLandscape) 94.sp else 64.sp,
+                    lineHeight = if (isLandscape) 94.sp else 64.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-3).sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = "$clockH:$clockM",
-                        color = theme.clockMainColor,
-                        fontSize = if (isLandscape) 58.sp else 38.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-2).sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
                         text = ":$clockS",
                         color = theme.clockSecColor,
-                        fontSize = if (isLandscape) 38.sp else 26.sp,
+                        fontSize = if (isLandscape) 46.sp else 32.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = (-1).sp,
-                        modifier = Modifier.padding(bottom = if (isLandscape) 5.dp else 3.dp, start = 1.dp),
                         maxLines = 1,
                         softWrap = false
                     )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(theme.progressTrackColor)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(secProgress)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Brush.horizontalGradient(theme.progressGradColors))
+                            )
+                        }
+                        Text(
+                            text = "今日 +$todayFocusBonusStr 专注币",
+                            color = theme.statSubColor,
+                            fontSize = if (isLandscape) 13.sp else 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
+            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
+                val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
+                if (target != null) onDecrement(target)
+            }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
         }
 
         // 右侧 2 行 × 3 列精致大字磁贴（5 个动作 + 第 6 格放大今日收益蓝卡）
         Column(
-            modifier = Modifier.weight(if (isLandscape) 0.63f else 0.60f).fillMaxHeight(),
+            modifier = Modifier.weight(if (isLandscape) 0.61f else 0.58f).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1518,7 +1588,10 @@ private fun IdleLayoutEditorialVerticalClock(
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("今日累计 +$todayFocusBonusStr 专注币 · 约 ¥$todayYuanStr", color = theme.statSubColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
+                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
+                val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
+                if (target != null) onDecrement(target)
+            }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
             }
         }
 
@@ -1686,7 +1759,10 @@ private fun IdleLayoutGestureBigButtons(
 
         // 底部控制条
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
+            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
+                val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
+                if (target != null) onDecrement(target)
+            }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
             Text("总打卡 $totalChecks 次", color = theme.metaTextColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }

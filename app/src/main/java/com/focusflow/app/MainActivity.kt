@@ -10,6 +10,11 @@ import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.OrientationEventListener
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -43,12 +48,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
@@ -116,7 +123,15 @@ class MainActivity : ComponentActivity() {
                     primary = InkBlack
                 )
             ) {
-                FocusFlowApp()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationZ = if (softUpsideDownState.value) 180f else 0f
+                        }
+                ) {
+                    FocusFlowApp()
+                }
             }
         }
 
@@ -124,35 +139,75 @@ class MainActivity : ComponentActivity() {
         window.decorView.post { applyImmersiveFullscreen() }
     }
 
-    private var fourWayOrientationListener: OrientationEventListener? = null
+    private val softUpsideDownState = mutableStateOf(false)
+    private var accelSensorManager: SensorManager? = null
+    private var accelSensorListener: SensorEventListener? = null
     private var pendingOrientCode: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var pendingOrientSinceMs: Long = 0L
 
+    @Suppress("DEPRECATION")
+    private fun getCurrentDisplayRotation(): Int {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display?.rotation ?: Surface.ROTATION_0
+            } else {
+                windowManager.defaultDisplay.rotation
+            }
+        } catch (_: Throwable) {
+            Surface.ROTATION_0
+        }
+    }
+
     private fun setupFourWayRotation() {
-        val listener = object : OrientationEventListener(this) {
-            override fun onOrientationChanged(orientation: Int) {
-                if (orientation == ORIENTATION_UNKNOWN) return
-                // 优先尊重系统“自动旋转”总开关：若系统开启自动旋转或本机在桌架模式，强制支持含 180° 倒立竖屏在内的全部 4 个方向
+        val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        accelSensorManager = sm
+        accelSensorListener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val ax = event.values[0]
+                val ay = event.values[1]
+                val absX = kotlin.math.abs(ax)
+                val absY = kotlin.math.abs(ay)
+
+                // 即使手机平放在桌面上，只要稍微抬起任意一条边（含底部），重力分量 >= 2.5 m/s² 就能精准感应全部 4 个方向
                 val target = when {
-                    orientation >= 325 || orientation <= 35 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    orientation in 55..125 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-                    orientation in 145..215 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-                    orientation in 235..305 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    ay > 2.5f && absY > absX * 1.15f -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    ay < -2.5f && absY > absX * 1.15f -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                    ax > 3.0f && absX > absY * 1.15f -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    ax < -3.0f && absX > absY * 1.15f -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
                     else -> return
                 }
+
                 val now = System.currentTimeMillis()
                 if (target != pendingOrientCode) {
                     pendingOrientCode = target
                     pendingOrientSinceMs = now
                     return
                 }
-                if (now - pendingOrientSinceMs >= 260L && requestedOrientation != target) {
-                    requestedOrientation = target
+                if (now - pendingOrientSinceMs < 260L) return
+
+                if (target == ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT) {
+                    // 先请求系统倒立竖屏；若国产 ROM（澎湃 OS / ColorOS）底层屏蔽了 180° 窗口旋转，立即用 180° 软旋转无缝接管！
+                    if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT &&
+                        requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    ) {
+                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }
+                    val rot = getCurrentDisplayRotation()
+                    if (rot == Surface.ROTATION_180) {
+                        if (softUpsideDownState.value) softUpsideDownState.value = false
+                    } else if (rot == Surface.ROTATION_0) {
+                        if (!softUpsideDownState.value) softUpsideDownState.value = true
+                    }
+                } else {
+                    if (softUpsideDownState.value) softUpsideDownState.value = false
+                    if (requestedOrientation != target) {
+                        requestedOrientation = target
+                    }
                 }
             }
-        }
-        if (listener.canDetectOrientation()) {
-            fourWayOrientationListener = listener
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
     }
 
@@ -186,6 +241,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (getCurrentDisplayRotation() == Surface.ROTATION_180 && softUpsideDownState.value) {
+            softUpsideDownState.value = false
+        }
         window.decorView.post { applyImmersiveFullscreen() }
     }
 
@@ -199,7 +257,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         onActivityLifecycleActive?.invoke(true)
-        fourWayOrientationListener?.enable()
+        accelSensorListener?.let { l -> accelSensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { s -> accelSensorManager?.registerListener(l, s, SensorManager.SENSOR_DELAY_UI) } }
         window.decorView.post { applyImmersiveFullscreen() }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) ==
             PackageManager.PERMISSION_GRANTED
@@ -209,7 +267,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        fourWayOrientationListener?.disable()
+        accelSensorListener?.let { accelSensorManager?.unregisterListener(it) }
         onActivityLifecycleActive?.invoke(false)
         super.onPause()
     }
@@ -223,8 +281,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        fourWayOrientationListener?.disable()
-        fourWayOrientationListener = null
+        accelSensorListener?.let { accelSensorManager?.unregisterListener(it) }
+        accelSensorListener = null
         FocusSoundEngine.stop()
         ClockTickEngine.stop()
         super.onDestroy()
@@ -901,7 +959,7 @@ fun FocusFlowApp() {
         if (pending == null) {
             idleAutoUndoRemainSec = 0
         } else {
-            for (sec in 5 downTo 1) {
+            for (sec in 10 downTo 1) {
                 idleAutoUndoRemainSec = sec
                 delay(1000L)
                 if (idleAutoUndo?.createdAtMs != pending.createdAtMs) break
@@ -1019,7 +1077,8 @@ fun FocusFlowApp() {
             FocusTimerService.startManualFocus(
                 context = context,
                 title = item.title,
-                seconds = item.durationMinutes * 60
+                seconds = item.durationMinutes * 60,
+                autoFinishNoOvertime = true
             )
             if (focusSettings.pokeFeedbackVibrate) {
                 VibrationHelper.vibrateCustom(
@@ -1030,7 +1089,7 @@ fun FocusFlowApp() {
                     amplitudePercent = focusSettings.vibrateAmplitude
                 )
             }
-            toastMessage = "手势[$fingerCount] 已开始「${item.title}」${item.durationMinutes}分钟倒计时 (+0.1专注币，5秒内可撤回)"
+            // 不弹顶部 Toast，避免遮挡最顶层的 10 秒红色一键撤回条
         }
     }
 
@@ -1487,7 +1546,8 @@ fun FocusFlowApp() {
                             FocusTimerService.startManualFocus(
                                 context = context,
                                 title = item.title,
-                                seconds = item.countdownMinutes * 60
+                                seconds = item.countdownMinutes * 60,
+                                autoFinishNoOvertime = true
                             )
                             selectedTab = 2
                             toastMessage = "已兑换「${item.title}」(-${formatTenths(needTenths)}币)，开始倒数 ${item.countdownMinutes} 分钟 · 剩 ${formatTenths(remainTenths)} 币"
@@ -1645,6 +1705,7 @@ fun FocusFlowApp() {
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .zIndex(50f)
                 .windowInsetsPadding(WindowInsets.displayCutout)
                 .padding(top = 12.dp, start = 16.dp, end = 16.dp)
         ) {
@@ -1689,7 +1750,7 @@ fun FocusFlowApp() {
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "撤回 (${idleAutoUndoRemainSec}s)",
+                            text = "撤回 -0.1币 (${idleAutoUndoRemainSec}s)",
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold

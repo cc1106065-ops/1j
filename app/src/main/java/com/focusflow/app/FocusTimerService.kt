@@ -78,6 +78,7 @@ class FocusTimerService : Service() {
         const val EXTRA_BREAK_MIN = "break_min"
         const val EXTRA_ROUNDS = "rounds"
         const val EXTRA_EXTEND_MIN = "extend_min"
+        const val EXTRA_AUTO_FINISH = "auto_finish"
 
         private const val CHANNEL_ID = "focus_timer_channel"
         private const val NOTIF_ID = 1001
@@ -109,7 +110,8 @@ class FocusTimerService : Service() {
             title: String,
             seconds: Int,
             timeRange: String? = null,
-            taskId: String? = null
+            taskId: String? = null,
+            autoFinishNoOvertime: Boolean = false
         ) {
             val safeSec = seconds.coerceAtLeast(1)
             val rangeStr = timeRange ?: run {
@@ -123,6 +125,7 @@ class FocusTimerService : Service() {
                 putExtra(EXTRA_SECONDS, safeSec)
                 putExtra(EXTRA_RANGE, rangeStr)
                 putExtra(EXTRA_ID, taskId ?: "manual_${System.currentTimeMillis()}")
+                putExtra(EXTRA_AUTO_FINISH, autoFinishNoOvertime)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -194,6 +197,7 @@ class FocusTimerService : Service() {
     private var shiftDateKey: String = ""
     private val eventShiftMsMap: MutableMap<String, Long> = mutableMapOf()
     private var manualIsCalendarExtend: Boolean = false
+    private var manualAutoFinishNoOvertime: Boolean = false
 
     // 手动临时专注 / 番茄循环状态
     private var manualMode: Boolean = false
@@ -411,6 +415,8 @@ class FocusTimerService : Service() {
                 manualMode = true
                 manualPaused = false
                 manualFinishedPrompted = false
+                manualIsCalendarExtend = false
+                manualAutoFinishNoOvertime = intent.getBooleanExtra(EXTRA_AUTO_FINISH, false)
                 manualId = intent.getStringExtra(EXTRA_ID) ?: "manual_${System.currentTimeMillis()}"
                 manualTitle = intent.getStringExtra(EXTRA_TITLE) ?: "专注任务"
                 manualRange = intent.getStringExtra(EXTRA_RANGE) ?: ""
@@ -703,7 +709,16 @@ class FocusTimerService : Service() {
                 val overtimeEnabled = getSharedPreferences("focus_flow_prefs", MODE_PRIVATE)
                     .getBoolean("set_overtime_on", true)
 
-                if (manualRemainSec <= 0 && !manualFinishedPrompted) {
+                // 微行动（喝水/洗手/拉伸等）与娱乐自由时长倒计时：归零直接结束并回喝水/空档界面，绝不弹“+5分钟”也不进入“超额专注”
+                if (manualRemainSec <= 0 && manualAutoFinishNoOvertime) {
+                    VibrationHelper.triggerTaskEvent(applicationContext, isFinish = true)
+                    TimerRepository.dismissFinishPrompt()
+                    manualMode = false
+                    manualIsCalendarExtend = false
+                    manualAutoFinishNoOvertime = false
+                    manualPaused = false
+                    manualFinishedPrompted = false
+                } else if (manualRemainSec <= 0 && !manualFinishedPrompted) {
                     manualFinishedPrompted = true
                     VibrationHelper.triggerTaskEvent(applicationContext, isFinish = true)
                     TimerRepository.emitFinishPrompt(
@@ -716,12 +731,13 @@ class FocusTimerService : Service() {
                     )
                 }
 
-                if (manualRemainSec <= 0 && (manualIsCalendarExtend || !overtimeEnabled)) {
+                if (manualMode && manualRemainSec <= 0 && (manualIsCalendarExtend || !overtimeEnabled)) {
                     manualMode = false
                     manualIsCalendarExtend = false
+                    manualAutoFinishNoOvertime = false
                     manualPaused = false
                     manualFinishedPrompted = false
-                } else if (manualRemainSec <= 0 && overtimeEnabled) {
+                } else if (manualMode && manualRemainSec <= 0 && overtimeEnabled) {
                     if (!manualPaused) {
                         manualOvertimeSec = ((SystemClock.elapsedRealtime() - manualEndElapsed) / 1000L).toInt().coerceAtLeast(1)
                     }
@@ -748,7 +764,7 @@ class FocusTimerService : Service() {
                     )
                     updateNotificationIfChanged(manualTitle, "已超额专注 +${formatSec(overSec)}")
                     return if (!manualPaused) manualId else ""
-                } else {
+                } else if (manualMode) {
                     val matchedIdx = cachedQueue.indexOfFirst { it.id == manualId }
                     TimerRepository.updateState(
                         TimerState(
