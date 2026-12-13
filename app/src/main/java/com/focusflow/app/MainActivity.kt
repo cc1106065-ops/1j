@@ -953,13 +953,13 @@ fun FocusFlowApp() {
         }
     }
 
-    // 手势自动打卡后的 5 秒撤回倒计时
+    // 手势自动打卡后的 15 秒撤回倒计时
     LaunchedEffect(idleAutoUndo?.createdAtMs) {
         val pending = idleAutoUndo
         if (pending == null) {
             idleAutoUndoRemainSec = 0
         } else {
-            for (sec in 10 downTo 1) {
+            for (sec in 15 downTo 1) {
                 idleAutoUndoRemainSec = sec
                 delay(1000L)
                 if (idleAutoUndo?.createdAtMs != pending.createdAtMs) break
@@ -1089,7 +1089,7 @@ fun FocusFlowApp() {
                     amplitudePercent = focusSettings.vibrateAmplitude
                 )
             }
-            // 不弹顶部 Toast，避免遮挡最顶层的 10 秒红色一键撤回条
+            // 不弹顶部 Toast，避免遮挡最顶层的 15 秒红色一键撤回条
         }
     }
 
@@ -1698,7 +1698,7 @@ fun FocusFlowApp() {
             )
         }
 
-        // 手势自动触发倒计时后的 5 秒防误触撤回悬浮条（切到倒计时页后仍可一键撤回）
+        // 手势自动触发倒计时后的 15 秒防误触撤回悬浮条（切到倒计时页后仍可一键撤回）
         AnimatedVisibility(
             visible = !showIdleMicroScreen && idleAutoUndo != null && idleAutoUndoRemainSec > 0,
             enter = fadeIn() + slideInVertically { -it },
