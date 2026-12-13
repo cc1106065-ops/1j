@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -341,15 +342,6 @@ val FocusDailyRewards: List<FocusRewardItem> = listOf(
         badgeColor = Color(0xFFEF4444)
     ),
     FocusRewardItem(
-        id = "leisure_read_30m",
-        title = "看 30 分钟闲书 / 小说 / 漫画",
-        subtitle = "纯娱乐消遣 · 0.3 专注币，兑换后直接倒数 30 分钟",
-        cost = 0,
-        costTenths = 3,
-        countdownMinutes = 30,
-        badgeColor = Color(0xFF8B5CF6)
-    ),
-    FocusRewardItem(
         id = "drink_bottle",
         title = "喝一瓶喜欢的饮料",
         subtitle = "冰饮 / 奶茶 / 咖啡 · 2 枚专注币解锁",
@@ -418,10 +410,18 @@ val FocusClothingTiers: List<FocusRewardItem> = listOf(
     )
 )
 
+val RewardLayoutSpecs: List<String> = listOf(
+    "经典卡片流",
+    "苹果磁贴矩阵",
+    "极简清单速兑",
+    "大字双栏控制台"
+)
+
 object FocusRewardStore {
     private const val PREF_NAME = "focus_reward_store_v1"
     private const val KEY_RECORDS = "redemption_records_json"
     private const val KEY_THEME = "reward_theme_idx"
+    private const val KEY_LAYOUT = "reward_layout_idx"
 
     private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     private val hmFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -437,6 +437,18 @@ object FocusRewardStore {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putInt(KEY_THEME, index.coerceIn(0, RewardStoreThemes.lastIndex))
+            .apply()
+    }
+
+    fun loadLayoutIndex(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_LAYOUT, 0).coerceIn(0, RewardLayoutSpecs.lastIndex)
+    }
+
+    fun saveLayoutIndex(context: Context, index: Int) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_LAYOUT, index.coerceIn(0, RewardLayoutSpecs.lastIndex))
             .apply()
     }
 
@@ -532,7 +544,9 @@ fun FocusRewardScreen(
     val isLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE
     val safeThemeIdx = themeIndex.coerceIn(0, RewardStoreThemes.lastIndex)
     val theme = RewardStoreThemes[safeThemeIdx]
+    val context = LocalContext.current
     var showSkinPicker by remember { mutableStateOf(false) }
+    var layoutIndex by remember { mutableIntStateOf(FocusRewardStore.loadLayoutIndex(context)) }
 
     val todayKey = remember { FocusRewardStore.todayKey() }
     val todayEarnedTenths = (deepWorkRecords[todayKey]?.completedHours?.size ?: 0) * 10 + todayMicroChecks
@@ -595,6 +609,25 @@ fun FocusRewardScreen(
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text("记分板", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = theme.pillText)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(theme.pillBg)
+                                .border(1.dp, theme.accentColor.copy(alpha = 0.5f), RoundedCornerShape(50))
+                                .clickable {
+                                    val next = (layoutIndex + 1) % RewardLayoutSpecs.size
+                                    layoutIndex = next
+                                    FocusRewardStore.saveLayoutIndex(context, next)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "规格 ${layoutIndex + 1}/${RewardLayoutSpecs.size}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = theme.accentColor
+                            )
                         }
                         Box(
                             modifier = Modifier
@@ -825,26 +858,96 @@ fun FocusRewardScreen(
                 }
             }
 
-            // 4. 日常奖励区标题
+            // 4. 日常奖励区标题（带当前规格名提示）
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("日常娱乐与吃喝奖励", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = theme.titleColor)
-                    Text("点击右侧按钮立即兑换", fontSize = 11.sp, color = theme.subColor)
+                    Text("日常娱乐与吃喝奖励", fontSize = 15.sp, fontWeight = FontWeight.Black, color = theme.titleColor)
+                    Text(
+                        text = "${RewardLayoutSpecs[layoutIndex.coerceIn(0, RewardLayoutSpecs.lastIndex)]} · 点击兑换",
+                        fontSize = 11.sp,
+                        color = theme.subColor
+                    )
                 }
             }
 
-            // 5. 日常 5 项奖励卡片
-            items(FocusDailyRewards, key = { it.id }) { item ->
-                RewardItemCard(
-                    item = item,
-                    balanceTenths = availableTenths,
-                    theme = theme,
-                    onRedeem = { onRedeem(item) }
-                )
+            // 5. 根据所选规格（4 种）渲染日常奖励区
+            when (layoutIndex.coerceIn(0, RewardLayoutSpecs.lastIndex)) {
+                1 -> {
+                    // 规格 2：苹果磁贴矩阵（2×2 大方格磁贴，大字清晰）
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FocusDailyRewards.chunked(2).forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowItems.forEach { item ->
+                                        RewardTileCard(
+                                            item = item,
+                                            balanceTenths = availableTenths,
+                                            theme = theme,
+                                            modifier = Modifier.weight(1f),
+                                            onRedeem = { onRedeem(item) }
+                                        )
+                                    }
+                                    if (rowItems.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                2 -> {
+                    // 规格 3：极简清单速兑（大字紧凑单行，价格和按钮一眼看清）
+                    items(FocusDailyRewards, key = { "compact_${it.id}" }) { item ->
+                        RewardCompactRow(
+                            item = item,
+                            balanceTenths = availableTenths,
+                            theme = theme,
+                            onRedeem = { onRedeem(item) }
+                        )
+                    }
+                }
+                3 -> {
+                    // 规格 4：大字双栏控制台（高对比度彩色顶条大卡，横屏/竖屏都醒目）
+                    item {
+                        val cols = if (isLandscape) 4 else 2
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FocusDailyRewards.chunked(cols).forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowItems.forEach { item ->
+                                        RewardConsoleBigCard(
+                                            item = item,
+                                            balanceTenths = availableTenths,
+                                            theme = theme,
+                                            modifier = Modifier.weight(1f),
+                                            onRedeem = { onRedeem(item) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    // 规格 1：经典卡片流
+                    items(FocusDailyRewards, key = { it.id }) { item ->
+                        RewardItemCard(
+                            item = item,
+                            balanceTenths = availableTenths,
+                            theme = theme,
+                            onRedeem = { onRedeem(item) }
+                        )
+                    }
+                }
             }
 
             // 6. 买一件衣服 · 40~80 元五档专属区
@@ -1199,6 +1302,205 @@ private fun ClothingTierCard(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (canRedeem) Color.White else theme.lockedText
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun RewardTileCard(
+    item: FocusRewardItem,
+    balanceTenths: Int,
+    theme: RewardStoreTheme,
+    modifier: Modifier = Modifier,
+    onRedeem: () -> Unit
+) {
+    val can = balanceTenths >= item.costTenths
+    Column(
+        modifier = modifier
+            .shadow(if (theme.isLight) 4.dp else 8.dp, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(theme.cardBg)
+            .border(1.2.dp, if (can) item.badgeColor.copy(alpha = 0.45f) else theme.cardBorder, RoundedCornerShape(20.dp))
+            .clickable { onRedeem() }
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(item.badgeColor.copy(alpha = if (theme.isLight) 0.14f else 0.25f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "${formatTenths(item.costTenths)} 专注币",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black,
+                    color = item.badgeColor
+                )
+            }
+            if (item.countdownMinutes > 0) {
+                Text(
+                    text = "倒数${item.countdownMinutes}分",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = theme.accentColor
+                )
+            }
+        }
+        Text(
+            text = item.title,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Black,
+            color = theme.titleColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (can) item.badgeColor else theme.lockedBg)
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (can) (if (item.countdownMinutes > 0) "兑换并开倒数" else "立即兑换") else "还差 ${formatTenths(item.costTenths - balanceTenths)} 币",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (can) Color.White else theme.lockedText
+            )
+        }
+    }
+}
+
+@Composable
+private fun RewardCompactRow(
+    item: FocusRewardItem,
+    balanceTenths: Int,
+    theme: RewardStoreTheme,
+    onRedeem: () -> Unit
+) {
+    val can = balanceTenths >= item.costTenths
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(theme.cardBg)
+            .border(1.dp, if (can) item.badgeColor.copy(alpha = 0.35f) else theme.cardBorder, RoundedCornerShape(14.dp))
+            .clickable { onRedeem() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(item.badgeColor)
+            )
+            Text(
+                text = item.title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Black,
+                color = theme.titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "${formatTenths(item.costTenths)} 币",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Black,
+                color = item.badgeColor
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (can) item.badgeColor else theme.lockedBg)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (can) (if (item.countdownMinutes > 0) "倒数" else "兑换") else "不足",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (can) Color.White else theme.lockedText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RewardConsoleBigCard(
+    item: FocusRewardItem,
+    balanceTenths: Int,
+    theme: RewardStoreTheme,
+    modifier: Modifier = Modifier,
+    onRedeem: () -> Unit
+) {
+    val can = balanceTenths >= item.costTenths
+    Column(
+        modifier = modifier
+            .shadow(if (theme.isLight) 4.dp else 10.dp, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(22.dp))
+            .background(
+                if (can) item.badgeColor.copy(alpha = if (theme.isLight) 0.12f else 0.24f)
+                else theme.cardBg
+            )
+            .border(1.5.dp, if (can) item.badgeColor else theme.cardBorder, RoundedCornerShape(22.dp))
+            .clickable { onRedeem() }
+            .padding(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "${formatTenths(item.costTenths)}",
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Black,
+            color = if (can) item.badgeColor else theme.lockedText
+        )
+        Text(
+            text = "专注币",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = theme.subColor
+        )
+        Text(
+            text = item.title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Black,
+            color = theme.titleColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (can) item.badgeColor else theme.lockedBg)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = if (can) (if (item.countdownMinutes > 0) "开倒数 ${item.countdownMinutes}m" else "立即兑换") else "差 ${formatTenths(item.costTenths - balanceTenths)}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (can) Color.White else theme.lockedText
             )
         }
     }

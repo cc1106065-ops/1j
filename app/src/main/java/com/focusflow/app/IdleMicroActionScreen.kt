@@ -26,6 +26,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -664,12 +666,26 @@ fun IdleMicroActionScreen(
     val doneCategories = DefaultIdleMicroActions.count { (counts[it.id] ?: 0) > 0 }
     val categoryProgress = (doneCategories.toFloat() / DefaultIdleMicroActions.size.toFloat()).coerceIn(0f, 1f)
 
+    // 左下角“换规格 / 配色”按钮 10 秒自动隐藏，点击屏幕任意处立即重新显示
+    var pillsVisible by remember { mutableStateOf(true) }
+    var pillsTouchTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pillsTouchTick, pillsVisible) {
+        if (pillsVisible) {
+            delay(10_000L)
+            pillsVisible = false
+        }
+    }
+    val wakePills: () -> Unit = {
+        pillsVisible = true
+        pillsTouchTick++
+    }
+
     val summaryText = remember(counts) {
         val parts = DefaultIdleMicroActions.mapNotNull { item ->
             val c = counts[item.id] ?: 0
             if (c > 0) "${item.title}×$c" else null
         }
-        if (parts.isEmpty()) "每次打卡 +0.1 专注度（约 ¥0.8）· 支持点圆点或比 1–5 手势"
+        if (parts.isEmpty()) "每次打卡 +0.1 专注币（约 ¥0.8）· 支持点圆点或比 1–5 手势"
         else "今日：${parts.joinToString(" · ")}"
     }
 
@@ -687,6 +703,17 @@ fun IdleMicroActionScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.linearGradient(colors = theme.bgBrushColors))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.pressed }) {
+                            pillsVisible = true
+                            pillsTouchTick++
+                        }
+                    }
+                }
+            }
             .windowInsetsPadding(WindowInsets.displayCutout)
             .padding(
                 start = if (isLandscape) 22.dp else 16.dp,
@@ -708,14 +735,15 @@ fun IdleMicroActionScreen(
                 todayFocusBonusStr = todayFocusBonusStr,
                 todayYuanStr = todayYuanStr,
                 fingerState = fingerState,
+                pillsVisible = pillsVisible,
                 isLandscape = isLandscape,
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = onCheckIn,
                 onDecrement = onDecrement,
-                onCycleLayout = onCycleLayout,
-                onCycleStyle = onCycleStyle
+                onCycleLayout = { wakePills(); onCycleLayout() },
+                onCycleStyle = { wakePills(); onCycleStyle() }
             )
             2 -> IdleLayoutAppleTiles(
                 theme = theme,
@@ -728,14 +756,15 @@ fun IdleMicroActionScreen(
                 todayFocusBonusStr = todayFocusBonusStr,
                 todayYuanStr = todayYuanStr,
                 fingerState = fingerState,
+                pillsVisible = pillsVisible,
                 isLandscape = isLandscape,
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = onCheckIn,
                 onDecrement = onDecrement,
-                onCycleLayout = onCycleLayout,
-                onCycleStyle = onCycleStyle
+                onCycleLayout = { wakePills(); onCycleLayout() },
+                onCycleStyle = { wakePills(); onCycleStyle() }
             )
             3 -> IdleLayoutEditorialVerticalClock(
                 theme = theme,
@@ -748,14 +777,15 @@ fun IdleMicroActionScreen(
                 todayFocusBonusStr = todayFocusBonusStr,
                 todayYuanStr = todayYuanStr,
                 fingerState = fingerState,
+                pillsVisible = pillsVisible,
                 isLandscape = isLandscape,
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = onCheckIn,
                 onDecrement = onDecrement,
-                onCycleLayout = onCycleLayout,
-                onCycleStyle = onCycleStyle
+                onCycleLayout = { wakePills(); onCycleLayout() },
+                onCycleStyle = { wakePills(); onCycleStyle() }
             )
             4 -> IdleLayoutGestureBigButtons(
                 theme = theme,
@@ -768,14 +798,15 @@ fun IdleMicroActionScreen(
                 todayFocusBonusStr = todayFocusBonusStr,
                 todayYuanStr = todayYuanStr,
                 fingerState = fingerState,
+                pillsVisible = pillsVisible,
                 isLandscape = isLandscape,
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = onCheckIn,
                 onDecrement = onDecrement,
-                onCycleLayout = onCycleLayout,
-                onCycleStyle = onCycleStyle
+                onCycleLayout = { wakePills(); onCycleLayout() },
+                onCycleStyle = { wakePills(); onCycleStyle() }
             )
             else -> IdleLayoutClassicSplit(
                 theme = theme,
@@ -790,14 +821,15 @@ fun IdleMicroActionScreen(
                 todayYuanStr = todayYuanStr,
                 categoryProgress = categoryProgress,
                 fingerState = fingerState,
+                pillsVisible = pillsVisible,
                 isLandscape = isLandscape,
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = onCheckIn,
                 onDecrement = onDecrement,
-                onCycleLayout = onCycleLayout,
-                onCycleStyle = onCycleStyle
+                onCycleLayout = { wakePills(); onCycleLayout() },
+                onCycleStyle = { wakePills(); onCycleStyle() }
             )
         }
 
@@ -822,7 +854,7 @@ fun IdleMicroActionScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "手势[${autoUndo.fingerCount}] 已打卡「${autoUndo.item.title}」+0.1专注度",
+                        text = "手势[${autoUndo.fingerCount}] 已打卡「${autoUndo.item.title}」+0.1专注币",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -856,6 +888,7 @@ private fun IdleBottomSwitchPills(
     styleIndex: Int,
     customColorEnabled: Boolean,
     fingerState: IdleFingerDetectState,
+    pillsVisible: Boolean,
     onCycleLayout: () -> Unit,
     onCycleStyle: () -> Unit
 ) {
@@ -863,35 +896,46 @@ private fun IdleBottomSwitchPills(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(theme.pillBg)
-                .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
-                .clickable(onClick = onCycleLayout)
-                .padding(horizontal = 11.dp, vertical = 5.dp)
+        AnimatedVisibility(
+            visible = pillsVisible,
+            enter = fadeIn(),
+            exit = fadeOut()
         ) {
-            Text(
-                text = "换规格 ${layoutIndex + 1}/${IdleMicroLayoutSpecs.size}",
-                color = theme.clockSecColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(theme.pillBg)
-                .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
-                .clickable(onClick = onCycleStyle)
-                .padding(horizontal = 11.dp, vertical = 5.dp)
-        ) {
-            Text(
-                text = if (customColorEnabled) "手调色" else "配色 ${styleIndex + 1}/${IdleMicroThemes.size}",
-                color = theme.pillText,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(theme.pillBg)
+                        .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
+                        .clickable(onClick = onCycleLayout)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "换规格 ${layoutIndex + 1}/${IdleMicroLayoutSpecs.size}",
+                        color = theme.clockSecColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(theme.pillBg)
+                        .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
+                        .clickable(onClick = onCycleStyle)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (customColorEnabled) "手调色" else "配色 ${styleIndex + 1}/${IdleMicroThemes.size}",
+                        color = theme.pillText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
         if (fingerState.active) {
             Box(
@@ -911,7 +955,7 @@ private fun IdleBottomSwitchPills(
                 Text(
                     text = fingerState.statusText,
                     color = if (fingerState.detectedFingers > 0) theme.doneAccent else theme.pillText,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -922,7 +966,7 @@ private fun IdleBottomSwitchPills(
 }
 
 // ==========================================
-// 规格 1：经典双栏悬浮卡
+// 规格 1：经典双栏悬浮卡（时间与秒数同大 + 左下角升级为规格3同款蓝底今日收益高亮框）
 // ==========================================
 @Composable
 private fun IdleLayoutClassicSplit(
@@ -938,6 +982,7 @@ private fun IdleLayoutClassicSplit(
     todayYuanStr: String,
     categoryProgress: Float,
     fingerState: IdleFingerDetectState,
+    pillsVisible: Boolean,
     isLandscape: Boolean,
     layoutIndex: Int,
     styleIndex: Int,
@@ -947,6 +992,9 @@ private fun IdleLayoutClassicSplit(
     onCycleLayout: () -> Unit,
     onCycleStyle: () -> Unit
 ) {
+    val blueCardBrush = remember {
+        Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF3B82F6)))
+    }
     if (isLandscape) {
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -954,58 +1002,78 @@ private fun IdleLayoutClassicSplit(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
-                modifier = Modifier.weight(0.46f).fillMaxHeight(),
+                modifier = Modifier.weight(0.47f).fillMaxHeight(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(metaLine, color = theme.metaTextColor, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text("$clockH:$clockM", color = theme.clockMainColor, fontSize = 72.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp, maxLines = 1, softWrap = false)
-                        Text(":$clockS", color = theme.clockSecColor, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp, start = 2.dp), maxLines = 1, softWrap = false)
+                    Text(metaLine, color = theme.metaTextColor, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("$clockH:$clockM", color = theme.clockMainColor, fontSize = 68.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp, maxLines = 1, softWrap = false)
+                        Text(":$clockS", color = theme.clockSecColor, fontSize = 68.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp, maxLines = 1, softWrap = false)
                     }
                 }
+                // 左下角：升级为规格 3 同款蓝色渐变“今日收益”高亮框
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(theme.statCardBg)
-                        .border(1.dp, theme.statCardBorder, RoundedCornerShape(18.dp))
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                        .shadow(8.dp, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(blueCardBrush)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("今日微行动战绩", color = theme.statTitleColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("今日微行动收益", color = Color.White.copy(alpha = 0.90f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(theme.badgeBg)
-                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                                .background(Color.White.copy(alpha = 0.22f))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = "+$todayFocusBonusStr 专注度 (¥$todayYuanStr)",
-                                color = theme.badgeText,
-                                fontSize = 10.sp,
+                                text = "已完成 $totalChecks 次",
+                                color = Color.White,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
                     }
-                    Box(modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(theme.progressTrackColor)) {
-                        val animProg by animateFloatAsState(targetValue = categoryProgress, label = "catProg")
-                        Box(modifier = Modifier.fillMaxWidth(animProg).fillMaxHeight().clip(RoundedCornerShape(50)).background(Brush.horizontalGradient(theme.progressGradColors)))
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "+$todayFocusBonusStr",
+                            color = Color.White,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-1).sp
+                        )
+                        Text(
+                            text = "专注币 · 约 ¥$todayYuanStr",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 5.dp)
+                        )
                     }
-                    Text(summaryText, color = theme.statSubColor, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                    Box(modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.26f))) {
+                        val animProg by animateFloatAsState(targetValue = categoryProgress, label = "catProg")
+                        Box(modifier = Modifier.fillMaxWidth(animProg).fillMaxHeight().clip(RoundedCornerShape(50)).background(Color.White))
+                    }
+                    Text(summaryText, color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
             }
             IdleActionCardPanel(
                 theme = theme,
                 counts = counts,
                 totalChecks = totalChecks,
-                modifier = Modifier.weight(0.54f).fillMaxHeight(),
+                modifier = Modifier.weight(0.53f).fillMaxHeight(),
                 onCheckIn = onCheckIn,
                 onDecrement = onDecrement
             )
@@ -1013,23 +1081,34 @@ private fun IdleLayoutClassicSplit(
     } else {
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(metaLine, color = theme.metaTextColor, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("$clockH:$clockM", color = theme.clockMainColor, fontSize = 60.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
-                    Text(":$clockS", color = theme.clockSecColor, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 10.dp))
+                Text(metaLine, color = theme.metaTextColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("$clockH:$clockM", color = theme.clockMainColor, fontSize = 56.sp, fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp, maxLines = 1, softWrap = false)
+                    Text(":$clockS", color = theme.clockSecColor, fontSize = 56.sp, fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp, maxLines = 1, softWrap = false)
                 }
-                Text("今日 +$todayFocusBonusStr 专注度（约 ¥$todayYuanStr）· $summaryText", color = theme.statSubColor, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(blueCardBrush)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("今日收益 +$todayFocusBonusStr 专注币 (¥$todayYuanStr)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                    Text("共 $totalChecks 次", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
             IdleActionCardPanel(theme = theme, counts = counts, totalChecks = totalChecks, modifier = Modifier.weight(1f).fillMaxWidth(), onCheckIn = onCheckIn, onDecrement = onDecrement)
             Box(modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
             }
         }
     }
 }
 
 // ==========================================
-// 规格 2：巨字居中五卡排布（顶部巨型时钟 + 下方 5 张精致竖卡一字排开）
+// 规格 2：巨字居中五卡排布（顶部巨型时钟 + 下方 5 张大字饱满竖卡一字排开）
 // ==========================================
 @Composable
 private fun IdleLayoutCenteredFiveCards(
@@ -1043,6 +1122,7 @@ private fun IdleLayoutCenteredFiveCards(
     todayFocusBonusStr: String,
     todayYuanStr: String,
     fingerState: IdleFingerDetectState,
+    pillsVisible: Boolean,
     isLandscape: Boolean,
     layoutIndex: Int,
     styleIndex: Int,
@@ -1057,7 +1137,7 @@ private fun IdleLayoutCenteredFiveCards(
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 顶部居中大时钟与赚得专注度
+        // 顶部居中大时钟与赚得专注币
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1068,17 +1148,17 @@ private fun IdleLayoutCenteredFiveCards(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(metaLine, color = theme.metaTextColor, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text(metaLine, color = theme.metaTextColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(theme.badgeBg)
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "已完成 $totalChecks 次 · +$todayFocusBonusStr 专注度 (¥$todayYuanStr)",
+                        text = "已完成 $totalChecks 次 · +$todayFocusBonusStr 专注币 (¥$todayYuanStr)",
                         color = theme.badgeText,
-                        fontSize = 10.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
@@ -1087,21 +1167,21 @@ private fun IdleLayoutCenteredFiveCards(
                 Text(
                     text = "$clockH:$clockM",
                     color = theme.clockMainColor,
-                    fontSize = if (isLandscape) 66.sp else 56.sp,
+                    fontSize = if (isLandscape) 66.sp else 58.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = (-2).sp
                 )
                 Text(
                     text = ":$clockS",
                     color = theme.clockSecColor,
-                    fontSize = if (isLandscape) 24.sp else 20.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = if (isLandscape) 30.sp else 26.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.padding(bottom = 10.dp, start = 2.dp)
                 )
             }
         }
 
-        // 中部：5 张精致竖排微行动卡一字排开
+        // 中部：5 张超大字竖排微行动卡一字排开（撑满格子，远看易读好比划）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1117,48 +1197,62 @@ private fun IdleLayoutCenteredFiveCards(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .shadow(if (theme.isLight) 4.dp else 8.dp, RoundedCornerShape(18.dp))
-                        .clip(RoundedCornerShape(18.dp))
+                        .shadow(if (theme.isLight) 4.dp else 8.dp, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(if (done) theme.rowDoneBg else theme.panelBg)
-                        .border(if (done) 1.5.dp else 1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(18.dp))
+                        .border(if (done) 2.dp else 1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(20.dp))
                         .clickable { onCheckIn(item) }
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(if (isLandscape) 38.dp else 32.dp)
                             .clip(CircleShape)
-                            .background(item.accentColor.copy(alpha = 0.16f)),
+                            .background(item.accentColor.copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("${idx + 1}", color = item.accentColor, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            text = "${idx + 1}",
+                            color = item.accentColor,
+                            fontSize = if (isLandscape) 21.sp else 17.sp,
+                            fontWeight = FontWeight.Black
+                        )
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
                             text = item.title,
                             color = theme.rowTitleColor,
-                            fontSize = if (isLandscape) 12.sp else 11.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = if (isLandscape) 20.sp else 15.sp,
+                            lineHeight = if (isLandscape) 24.sp else 19.sp,
+                            fontWeight = FontWeight.Black,
                             textAlign = TextAlign.Center,
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(item.durationLabel, color = theme.rowDurationColor, fontSize = 9.sp)
+                        Text(
+                            text = item.durationLabel,
+                            color = theme.rowDurationColor,
+                            fontSize = if (isLandscape) 14.sp else 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (done) theme.doneAccent else item.accentColor.copy(alpha = 0.15f))
-                            .clickable { if (done) onCheckIn(item) else onCheckIn(item) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .background(if (done) theme.doneAccent else item.accentColor.copy(alpha = 0.18f))
+                            .clickable { onCheckIn(item) }
+                            .padding(horizontal = 13.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = if (done) "✓ ×$cnt" else "+0.1",
                             color = if (done) theme.doneCheckInk else item.accentColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontSize = if (isLandscape) 15.sp else 13.sp,
+                            fontWeight = FontWeight.Black
                         )
                     }
                 }
@@ -1167,13 +1261,13 @@ private fun IdleLayoutCenteredFiveCards(
 
         // 底部控制胶囊
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
         }
     }
 }
 
 // ==========================================
-// 规格 3：苹果桌面磁贴风（左侧时钟 + 右侧 2×3 精致方格磁贴）
+// 规格 3：苹果桌面磁贴风（配色不变 · 左侧放大带秒时钟与日期 + 右侧大字精致磁贴 + 放大今日收益）
 // ==========================================
 @Composable
 private fun IdleLayoutAppleTiles(
@@ -1187,6 +1281,7 @@ private fun IdleLayoutAppleTiles(
     todayFocusBonusStr: String,
     todayYuanStr: String,
     fingerState: IdleFingerDetectState,
+    pillsVisible: Boolean,
     isLandscape: Boolean,
     layoutIndex: Int,
     styleIndex: Int,
@@ -1198,65 +1293,104 @@ private fun IdleLayoutAppleTiles(
 ) {
     Row(
         modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 左侧紧凑大钟
+        // 左侧紧凑大钟（显示完整时:分:秒 + 放大日期）
         Column(
-            modifier = Modifier.weight(if (isLandscape) 0.36f else 0.40f).fillMaxHeight(),
+            modifier = Modifier.weight(if (isLandscape) 0.37f else 0.40f).fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(metaLine, color = theme.metaTextColor, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "$clockH:$clockM",
-                    color = theme.clockMainColor,
-                    fontSize = if (isLandscape) 64.sp else 44.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-2).sp,
-                    maxLines = 1,
-                    softWrap = false
+                    text = metaLine,
+                    color = theme.metaTextColor,
+                    fontSize = if (isLandscape) 16.sp else 13.sp,
+                    lineHeight = if (isLandscape) 21.sp else 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "SEC $clockS",
-                    color = theme.clockSecColor,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = "$clockH:$clockM",
+                        color = theme.clockMainColor,
+                        fontSize = if (isLandscape) 58.sp else 38.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-2).sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = ":$clockS",
+                        color = theme.clockSecColor,
+                        fontSize = if (isLandscape) 38.sp else 26.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-1).sp,
+                        modifier = Modifier.padding(bottom = if (isLandscape) 5.dp else 3.dp, start = 1.dp),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
-            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
         }
 
-        // 右侧 2 行 × 3 列精致磁贴（5 个动作 + 第 6 格今日奖励卡）
+        // 右侧 2 行 × 3 列精致大字磁贴（5 个动作 + 第 6 格放大今日收益蓝卡）
         Column(
-            modifier = Modifier.weight(if (isLandscape) 0.64f else 0.60f).fillMaxHeight(),
+            modifier = Modifier.weight(if (isLandscape) 0.63f else 0.60f).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DefaultIdleMicroActions.take(3).forEachIndexed { idx, item ->
-                    AppleTileCell(idx + 1, item, counts[item.id] ?: 0, theme, Modifier.weight(1f).fillMaxHeight(), onCheckIn)
+                    AppleTileCell(idx + 1, item, counts[item.id] ?: 0, theme, isLandscape, Modifier.weight(1f).fillMaxHeight(), onCheckIn)
                 }
             }
             Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DefaultIdleMicroActions.drop(3).forEachIndexed { idx, item ->
-                    AppleTileCell(idx + 4, item, counts[item.id] ?: 0, theme, Modifier.weight(1f).fillMaxHeight(), onCheckIn)
+                    AppleTileCell(idx + 4, item, counts[item.id] ?: 0, theme, isLandscape, Modifier.weight(1f).fillMaxHeight(), onCheckIn)
                 }
-                // 第 6 格：今日微行动收益磁贴
+                // 第 6 格：今日微行动收益磁贴（放大 +0.X 与文字）
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(22.dp))
                         .background(Brush.linearGradient(theme.progressGradColors))
-                        .padding(12.dp),
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("今日收益", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Column {
-                        Text("+$todayFocusBonusStr", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
-                        Text("专注度 · 约¥$todayYuanStr", color = Color.White.copy(alpha = 0.9f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "今日收益",
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = if (isLandscape) 15.sp else 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "+$todayFocusBonusStr",
+                            color = Color.White,
+                            fontSize = if (isLandscape) 38.sp else 28.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-1).sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = "专注币 · 约¥$todayYuanStr",
+                            color = Color.White.copy(alpha = 0.94f),
+                            fontSize = if (isLandscape) 13.sp else 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text("共打卡 $totalChecks 次", color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp)
+                    Text(
+                        text = "共打卡 $totalChecks 次",
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = if (isLandscape) 12.sp else 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -1269,40 +1403,79 @@ private fun AppleTileCell(
     item: IdleMicroActionItem,
     cnt: Int,
     theme: IdleMicroTheme,
+    isLandscape: Boolean,
     modifier: Modifier,
     onCheckIn: (IdleMicroActionItem) -> Unit
 ) {
     val done = cnt > 0
     Column(
         modifier = modifier
-            .shadow(if (theme.isLight) 4.dp else 8.dp, RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp))
+            .shadow(if (theme.isLight) 4.dp else 8.dp, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(if (done) theme.rowDoneBg else theme.panelBg)
-            .border(if (done) 1.5.dp else 1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(20.dp))
+            .border(if (done) 2.dp else 1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(22.dp))
             .clickable { onCheckIn(item) }
-            .padding(12.dp),
+            .padding(13.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier.size(22.dp).clip(CircleShape).background(item.accentColor.copy(alpha = 0.16f)),
+                modifier = Modifier
+                    .size(if (isLandscape) 30.dp else 26.dp)
+                    .clip(CircleShape)
+                    .background(item.accentColor.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("$num", color = item.accentColor, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Text(
+                    text = "$num",
+                    color = item.accentColor,
+                    fontSize = if (isLandscape) 16.sp else 13.sp,
+                    fontWeight = FontWeight.Black
+                )
             }
             if (done) {
-                Text("×$cnt", color = theme.doneAccent, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(theme.doneAccent.copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("✓ ×$cnt", color = theme.doneAccent, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                }
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(item.title, color = theme.rowTitleColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${item.durationLabel} · +0.1块", color = theme.rowDurationColor, fontSize = 10.sp)
+        Text(
+            text = item.title,
+            color = theme.rowTitleColor,
+            fontSize = if (isLandscape) 19.sp else 15.sp,
+            lineHeight = if (isLandscape) 23.sp else 19.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Text(
+                text = item.durationLabel,
+                color = theme.rowDurationColor,
+                fontSize = if (isLandscape) 13.sp else 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "+0.1",
+                color = item.accentColor,
+                fontSize = if (isLandscape) 16.sp else 14.sp,
+                fontWeight = FontWeight.Black
+            )
         }
     }
 }
 
 // ==========================================
-// 规格 4：极简杂志竖排大钟（超大艺术双行小时/分钟 + 右侧极简线条列表）
+// 规格 4：极简杂志竖排大钟（超大艺术双行小时/分钟 + 右侧放大极简线条列表）
 // ==========================================
 @Composable
 private fun IdleLayoutEditorialVerticalClock(
@@ -1316,6 +1489,7 @@ private fun IdleLayoutEditorialVerticalClock(
     todayFocusBonusStr: String,
     todayYuanStr: String,
     fingerState: IdleFingerDetectState,
+    pillsVisible: Boolean,
     isLandscape: Boolean,
     layoutIndex: Int,
     styleIndex: Int,
@@ -1327,24 +1501,24 @@ private fun IdleLayoutEditorialVerticalClock(
 ) {
     Row(
         modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        horizontalArrangement = Arrangement.spacedBy(22.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier.weight(0.40f).fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(metaLine, color = theme.metaTextColor, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Text(metaLine, color = theme.metaTextColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Column(verticalArrangement = Arrangement.spacedBy((-14).dp)) {
-                Text(clockH, color = theme.clockMainColor, fontSize = if (isLandscape) 86.sp else 64.sp, fontWeight = FontWeight.Black, lineHeight = if (isLandscape) 84.sp else 62.sp)
+                Text(clockH, color = theme.clockMainColor, fontSize = if (isLandscape) 92.sp else 68.sp, fontWeight = FontWeight.Black, lineHeight = if (isLandscape) 90.sp else 66.sp)
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(clockM, color = theme.clockSecColor, fontSize = if (isLandscape) 86.sp else 64.sp, fontWeight = FontWeight.Black, lineHeight = if (isLandscape) 84.sp else 62.sp)
-                    Text(":$clockS", color = theme.metaTextColor, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 14.dp, start = 4.dp))
+                    Text(clockM, color = theme.clockSecColor, fontSize = if (isLandscape) 92.sp else 68.sp, fontWeight = FontWeight.Black, lineHeight = if (isLandscape) 90.sp else 66.sp)
+                    Text(":$clockS", color = theme.metaTextColor, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 14.dp, start = 4.dp))
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("今日累计 +$todayFocusBonusStr 专注度 · 约 ¥$todayYuanStr", color = theme.statSubColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+                Text("今日累计 +$todayFocusBonusStr 专注币 · 约 ¥$todayYuanStr", color = theme.statSubColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
             }
         }
 
@@ -1362,24 +1536,24 @@ private fun IdleLayoutEditorialVerticalClock(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(if (done) theme.rowDoneBg else Color.Transparent)
-                        .border(1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(14.dp))
+                        .border(1.2.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(16.dp))
                         .clickable { onCheckIn(item) }
-                        .padding(horizontal = 14.dp),
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                        Text("0${idx + 1}", color = item.accentColor, fontSize = 15.sp, fontWeight = FontWeight.Black)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+                        Text("0${idx + 1}", color = item.accentColor, fontSize = 18.sp, fontWeight = FontWeight.Black)
                         Column {
-                            Text(item.title, color = theme.rowTitleColor, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${item.durationLabel} · +0.1 专注度", color = theme.rowDurationColor, fontSize = 10.sp)
+                            Text(item.title, color = theme.rowTitleColor, fontSize = 18.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${item.durationLabel} · +0.1 专注币", color = theme.rowDurationColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .background(if (done) theme.doneAccent else Color.Transparent)
                             .border(2.dp, if (done) theme.doneAccent else item.accentColor, CircleShape),
@@ -1388,7 +1562,7 @@ private fun IdleLayoutEditorialVerticalClock(
                         Text(
                             text = if (done) "$cnt" else "",
                             color = theme.doneCheckInk,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
@@ -1413,6 +1587,7 @@ private fun IdleLayoutGestureBigButtons(
     todayFocusBonusStr: String,
     todayYuanStr: String,
     fingerState: IdleFingerDetectState,
+    pillsVisible: Boolean,
     isLandscape: Boolean,
     layoutIndex: Int,
     styleIndex: Int,
@@ -1437,17 +1612,17 @@ private fun IdleLayoutGestureBigButtons(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("$clockH:$clockM:$clockS", color = theme.clockMainColor, fontSize = 28.sp, fontWeight = FontWeight.Black)
-                Text(metaLine, color = theme.metaTextColor, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("$clockH:$clockM:$clockS", color = theme.clockMainColor, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                Text(metaLine, color = theme.metaTextColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(theme.badgeBg)
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .padding(horizontal = 13.dp, vertical = 6.dp)
             ) {
-                Text("今日 +$todayFocusBonusStr 专注度 (¥$todayYuanStr)", color = theme.badgeText, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                Text("今日 +$todayFocusBonusStr 专注币 (¥$todayYuanStr)", color = theme.badgeText, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
 
@@ -1477,7 +1652,7 @@ private fun IdleLayoutGestureBigButtons(
                             shape = RoundedCornerShape(22.dp)
                         )
                         .clickable { onCheckIn(item) }
-                        .padding(10.dp),
+                        .padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1485,24 +1660,25 @@ private fun IdleLayoutGestureBigButtons(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(item.accentColor)
-                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        Text("比 $num 指", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                        Text("比 $num 指", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
                     }
                     Text(
                         text = item.title,
                         color = theme.rowTitleColor,
-                        fontSize = if (isLandscape) 14.sp else 12.sp,
+                        fontSize = if (isLandscape) 19.sp else 15.sp,
+                        lineHeight = if (isLandscape) 23.sp else 19.sp,
                         fontWeight = FontWeight.Black,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (done) "今日已做 $cnt 次" else "+0.1 专注度",
-                        color = if (done) theme.doneAccent else theme.rowDurationColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        text = if (done) "今日已做 $cnt 次" else "+0.1 专注币",
+                        color = if (done) theme.doneAccent else item.accentColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
             }
@@ -1510,8 +1686,8 @@ private fun IdleLayoutGestureBigButtons(
 
         // 底部控制条
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
-            Text("总打卡 $totalChecks 次", color = theme.metaTextColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, onCycleLayout, onCycleStyle)
+            Text("总打卡 $totalChecks 次", color = theme.metaTextColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

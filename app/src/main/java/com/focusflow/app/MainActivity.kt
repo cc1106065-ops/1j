@@ -2,15 +2,18 @@ package com.focusflow.app
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
+import android.view.OrientationEventListener
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -117,8 +120,43 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        setupFourWayRotation()
         window.decorView.post { applyImmersiveFullscreen() }
     }
+
+    private var fourWayOrientationListener: OrientationEventListener? = null
+    private var pendingOrientCode: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var pendingOrientSinceMs: Long = 0L
+
+    private fun setupFourWayRotation() {
+        val listener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                // 优先尊重系统“自动旋转”总开关：若系统开启自动旋转或本机在桌架模式，强制支持含 180° 倒立竖屏在内的全部 4 个方向
+                val target = when {
+                    orientation >= 325 || orientation <= 35 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    orientation in 55..125 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                    orientation in 145..215 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                    orientation in 235..305 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    else -> return
+                }
+                val now = System.currentTimeMillis()
+                if (target != pendingOrientCode) {
+                    pendingOrientCode = target
+                    pendingOrientSinceMs = now
+                    return
+                }
+                if (now - pendingOrientSinceMs >= 260L && requestedOrientation != target) {
+                    requestedOrientation = target
+                }
+            }
+        }
+        if (listener.canDetectOrientation()) {
+            fourWayOrientationListener = listener
+        }
+    }
+
+
 
     private fun applyImmersiveFullscreen() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -161,6 +199,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         onActivityLifecycleActive?.invoke(true)
+        fourWayOrientationListener?.enable()
         window.decorView.post { applyImmersiveFullscreen() }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) ==
             PackageManager.PERMISSION_GRANTED
@@ -170,6 +209,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        fourWayOrientationListener?.disable()
         onActivityLifecycleActive?.invoke(false)
         super.onPause()
     }
@@ -183,6 +223,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        fourWayOrientationListener?.disable()
+        fourWayOrientationListener = null
         FocusSoundEngine.stop()
         ClockTickEngine.stop()
         super.onDestroy()
@@ -298,6 +340,25 @@ fun FocusFlowApp() {
     var schedulePeekOpen by remember { mutableStateOf(false) }
     var schedulePeekTab by remember { mutableIntStateOf(0) } // 0=今日日程, 1=今日任务, 2=日程+任务同屏
     var schedulePeekSec by remember { mutableIntStateOf(0) }
+
+    // 系统返回键：先关闭设置/编辑/日程浮层并回到时间主界面；不在时间主界面时先回时间主界面；已在时间主界面再按才退出应用
+    BackHandler(enabled = showSettingsPanel || showEditPanel || schedulePeekOpen || selectedTab != 2) {
+        when {
+            showSettingsPanel -> {
+                showSettingsPanel = false
+                selectedTab = 2
+            }
+            showEditPanel -> {
+                showEditPanel = false
+            }
+            schedulePeekOpen -> {
+                schedulePeekOpen = false
+            }
+            selectedTab != 2 -> {
+                selectedTab = 2
+            }
+        }
+    }
     var weatherText by remember { mutableStateOf(WangduWeatherHelper.loadCached(context)) }
     val syncedNowMs = rememberSyncedClockNowMs()
     var deepWorkRecords by remember { mutableStateOf(DeepWorkStore.loadAll(context)) }

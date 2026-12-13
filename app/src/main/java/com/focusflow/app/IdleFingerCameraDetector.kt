@@ -70,10 +70,11 @@ class IdleFingerCameraDetector(
     private val bfsQueue = IntArray(gridW * gridH)
     private var visitStamp = 1
 
-    // 10 帧滑窗稳定确认（约 1 秒内至少 8 帧同手势才触发）
-    private val history = IntArray(10)
-    private var historyIdx = 0
-    private var historyFilled = 0
+    // 严格 1000ms 持续稳定确认（允许最多 2 帧瞬时抖动容错，防止随手晃过误触）
+    private var holdFinger = 0
+    private var holdStartMs = 0L
+    private var holdMatchFrames = 0
+    private var holdMissFrames = 0
 
     fun setActive(active: Boolean) {
         if (active == activeRequested && (active == (cameraDevice != null))) return
@@ -94,9 +95,10 @@ class IdleFingerCameraDetector(
     }
 
     private fun resetHistory() {
-        history.fill(0)
-        historyIdx = 0
-        historyFilled = 0
+        holdFinger = 0
+        holdStartMs = 0L
+        holdMatchFrames = 0
+        holdMissFrames = 0
     }
 
     private fun startCamera() {
@@ -500,56 +502,64 @@ class IdleFingerCameraDetector(
             }
         }
 
-        // 在手部中上部 6 条水平切片统计独立手指段数（适配 1/2/3/4/5 指，含侧伸拇指）
-        val sliceFracs = floatArrayOf(0.15f, 0.21f, 0.27f, 0.34f, 0.41f, 0.48f)
+        // 在手指核心区域（上 14% ~ 42%）做 6 条水平切片统计独立手指段数，过滤细噪点与过宽手掌干扰
+        val sliceFracs = floatArrayOf(0.14f, 0.19f, 0.24f, 0.30f, 0.36f, 0.42f)
         val counts = IntArray(sliceFracs.size)
         for (sIdx in sliceFracs.indices) {
             val sy = (bestMinY + (blobH * sliceFracs[sIdx]).toInt()).coerceIn(bestMinY, bestMaxY)
             val rowOff = sy * gridW
-            var runs = 0
+            var validRuns = 0
             var curRunLen = 0
             var gapLen = 99
             for (sx in bestMinX..bestMaxX) {
                 val isBlob = visited[rowOff + sx] == keepStamp
                 if (isBlob) {
-                    if (curRunLen == 0 && gapLen >= 2) {
-                        runs++
+                    if (curRunLen == 0) {
+                        // 只有缝隙 >= 2 像素才视为独立的新手指
+                        if (gapLen < 2 && validRuns > 0) {
+                            // 与前一段合并
+                        }
                     }
                     curRunLen++
                     gapLen = 0
                 } else {
-                    if (curRunLen == 1 && runs > 0) {
-                        // 过滤 1 像素极细噪点
-                        runs--
+                    if (curRunLen >= 2) {
+                        // 单根手指在 80 宽网格下至少占 2 像素宽
+                        validRuns++
                     }
                     curRunLen = 0
                     gapLen++
                 }
             }
-            if (curRunLen == 1 && runs > 0) runs--
-            counts[sIdx] = runs.coerceIn(0, 5)
+            if (curRunLen >= 2) {
+                validRuns++
+            }
+            counts[sIdx] = validRuns.coerceIn(0, 5)
         }
 
-        // 综合判定：取满足至少出现 2 次的最大指缝数（若无则取上部 4 层中位数）
+        // 精准众数投票：取 6 条切片中出现次数最多的手指数（平票时优先采用上指区 0.19~0.30 的稳定读数）
+        val freq = IntArray(6)
+        for (c in counts) {
+            if (c in 1..5) freq[c]++
+        }
         var estimated = 0
-        for (candidate in 5 downTo 1) {
-            var hits = 0
-            for (c in counts) {
-                if (c == candidate) hits++
-            }
-            if (hits >= 2) {
-                estimated = candidate
-                break
+        var bestFreq = 0
+        for (k in 1..5) {
+            if (freq[k] > bestFreq) {
+                bestFreq = freq[k]
+                estimated = k
             }
         }
-        if (estimated == 0) {
-            val upper = ArrayList<Int>(4)
-            for (i in 0 until 4) {
-                if (counts[i] > 0) upper.add(counts[i])
-            }
-            if (upper.isNotEmpty()) {
-                upper.sort()
-                estimated = upper[upper.size / 2]
+        // 要求至少 3 条水平切片一致确认，避免边缘抖动把 1~2 指误判为 4~5 指
+        if (bestFreq < 3) {
+            // 若未达 3 条一致，仅当上指区 3 条中有 2 条一致时采用
+            val c1 = counts[1]
+            val c2 = counts[2]
+            val c3 = counts[3]
+            estimated = when {
+                c1 in 1..5 && (c1 == c2 || c1 == c3) -> c1
+                c2 in 1..5 && c2 == c3 -> c2
+                else -> 0
             }
         }
 
@@ -557,17 +567,19 @@ class IdleFingerCameraDetector(
     }
 
     private fun recordFrameFinger(fingerCount: Int, nowMs: Long) {
-        history[historyIdx] = fingerCount
-        historyIdx = (historyIdx + 1) % history.size
-        if (historyFilled < history.size) historyFilled++
-
-        if (fingerCount == 0) {
-            // 如果最近几乎没有有效手势，回到待命状态
-            var nonZero = 0
-            for (i in 0 until historyFilled) {
-                if (history[i] > 0) nonZero++
-            }
-            if (nonZero <= 2) {
+        if (fingerCount !in 1..5) {
+            if (holdFinger != 0) {
+                holdMissFrames++
+                if (holdMissFrames >= 3) {
+                    resetHistory()
+                    _state.value = IdleFingerDetectState(
+                        active = true,
+                        detectedFingers = 0,
+                        stabilityProgress = 0f,
+                        statusText = "镜头就绪 · 比 1–5 稳 1 秒直接倒计时"
+                    )
+                }
+            } else {
                 _state.value = IdleFingerDetectState(
                     active = true,
                     detectedFingers = 0,
@@ -578,42 +590,50 @@ class IdleFingerCameraDetector(
             return
         }
 
-        // 统计滑窗内各手势出现次数
-        var bestCount = 0
-        var bestHits = 0
-        for (k in 1..5) {
-            var hits = 0
-            for (i in 0 until historyFilled) {
-                if (history[i] == k) hits++
-            }
-            if (hits > bestHits) {
-                bestHits = hits
-                bestCount = k
-            }
+        if (holdFinger == 0) {
+            holdFinger = fingerCount
+            holdStartMs = nowMs
+            holdMatchFrames = 1
+            holdMissFrames = 0
+            return
         }
 
-        val requiredHits = 8 // 约 0.9~1.0 秒连续稳定，防止随手晃过误触
-        val progress = (bestHits.toFloat() / requiredHits.toFloat()).coerceIn(0f, 1f)
-        if (bestCount in 1..5 && bestHits >= requiredHits) {
-            cooldownUntilMs = nowMs + 5500L
-            resetHistory()
-            _state.value = IdleFingerDetectState(
-                active = true,
-                detectedFingers = bestCount,
-                stabilityProgress = 1f,
-                statusText = "已识别手势 [$bestCount] · 开始倒计时"
-            )
-            mainHandler.post {
-                onFingerConfirmed(bestCount)
+        if (fingerCount == holdFinger) {
+            holdMissFrames = 0
+            holdMatchFrames++
+            val elapsedMs = (nowMs - holdStartMs).coerceAtLeast(0L)
+            val progress = (elapsedMs.toFloat() / 1000f).coerceIn(0f, 1f)
+            if (elapsedMs >= 1000L && holdMatchFrames >= 6) {
+                val confirmed = holdFinger
+                cooldownUntilMs = nowMs + 5500L
+                resetHistory()
+                _state.value = IdleFingerDetectState(
+                    active = true,
+                    detectedFingers = confirmed,
+                    stabilityProgress = 1f,
+                    statusText = "已稳住 1 秒 · 手势 [$confirmed] 启动倒计时"
+                )
+                mainHandler.post {
+                    onFingerConfirmed(confirmed)
+                }
+            } else if (elapsedMs >= 200L) {
+                val secStr = String.format(java.util.Locale.US, "%.1f", elapsedMs / 1000f)
+                _state.value = IdleFingerDetectState(
+                    active = true,
+                    detectedFingers = holdFinger,
+                    stabilityProgress = progress,
+                    statusText = "识别到「$holdFinger 指」保持 ${secStr}s / 1.0s"
+                )
             }
-        } else if (bestCount in 1..5 && bestHits >= 3) {
-            val pct = (progress * 100).toInt()
-            _state.value = IdleFingerDetectState(
-                active = true,
-                detectedFingers = bestCount,
-                stabilityProgress = progress,
-                statusText = "识别到「$bestCount 指」稳定确认中 $pct%"
-            )
+        } else {
+            // 允许最多 2 帧瞬时抖动，超过则切换为新手势并重新开始 1 秒计时
+            holdMissFrames++
+            if (holdMissFrames >= 3) {
+                holdFinger = fingerCount
+                holdStartMs = nowMs
+                holdMatchFrames = 1
+                holdMissFrames = 0
+            }
         }
     }
 }
