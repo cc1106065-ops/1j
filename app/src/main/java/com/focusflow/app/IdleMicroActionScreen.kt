@@ -42,6 +42,7 @@ data class IdleMicroActionItem(
     val id: String,
     val title: String,
     val durationLabel: String,
+    val durationMinutes: Int = 2,
     val accentColor: Color,
     val softBgColor: Color
 )
@@ -395,6 +396,7 @@ val DefaultIdleMicroActions: List<IdleMicroActionItem> = listOf(
         id = "drink_water",
         title = "喝一杯温水",
         durationLabel = "（2分钟）",
+        durationMinutes = 2,
         accentColor = Color(0xFF0EA5E9),
         softBgColor = Color(0x1F0EA5E9)
     ),
@@ -402,6 +404,7 @@ val DefaultIdleMicroActions: List<IdleMicroActionItem> = listOf(
         id = "tidy_room",
         title = "收拾屋子",
         durationLabel = "（2分钟）",
+        durationMinutes = 2,
         accentColor = Color(0xFFF59E0B),
         softBgColor = Color(0x1FF59E0B)
     ),
@@ -409,6 +412,7 @@ val DefaultIdleMicroActions: List<IdleMicroActionItem> = listOf(
         id = "stretch_neck",
         title = "拉伸颈椎与肩膀",
         durationLabel = "（3分钟）",
+        durationMinutes = 3,
         accentColor = Color(0xFF8B5CF6),
         softBgColor = Color(0x1F8B5CF6)
     ),
@@ -416,6 +420,7 @@ val DefaultIdleMicroActions: List<IdleMicroActionItem> = listOf(
         id = "wash_hands",
         title = "洗手",
         durationLabel = "（2分钟）",
+        durationMinutes = 2,
         accentColor = Color(0xFF14B8A6),
         softBgColor = Color(0x1F14B8A6)
     ),
@@ -423,6 +428,7 @@ val DefaultIdleMicroActions: List<IdleMicroActionItem> = listOf(
         id = "wash_face",
         title = "去洗把脸提神",
         durationLabel = "（3分钟）",
+        durationMinutes = 3,
         accentColor = Color(0xFF10B981),
         softBgColor = Color(0x1F10B981)
     )

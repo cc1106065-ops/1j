@@ -842,7 +842,7 @@ fun FocusFlowApp() {
             for (sec in 5 downTo 1) {
                 idleAutoUndoRemainSec = sec
                 delay(1000L)
-                if (idleAutoUndo?.createdAtMs != pending.createdAtMs) return@LaunchedEffect
+                if (idleAutoUndo?.createdAtMs != pending.createdAtMs) break
             }
             if (idleAutoUndo?.createdAtMs == pending.createdAtMs) {
                 idleAutoUndo = null
@@ -944,25 +944,32 @@ fun FocusFlowApp() {
         }
     }
 
-    // 喝水微行动界面专属：1~5 指摄像头手势识别（仅在喝水界面显示且开启开关时激活）
+    // 喝水微行动界面专属：1~5 指摄像头手势识别（识别到后直接启动对应 2/3 分钟倒计时 + 打卡 0.1 专注币 + 5 秒可撤回）
     val onIdleFingerConfirmedState = rememberUpdatedState<(Int) -> Unit> { fingerCount ->
-        val item = DefaultIdleMicroActions.getOrNull(fingerCount - 1) ?: return@rememberUpdatedState
-        val nextCount = (idleMicroCounts[item.id] ?: 0) + 1
-        val nextMap = idleMicroCounts.toMutableMap().apply { put(item.id, nextCount) }
-        idleMicroCounts = nextMap
-        IdleMicroActionStore.saveTodayCounts(context, nextMap)
-        totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
-        idleAutoUndo = IdleAutoCheckUndo(fingerCount = fingerCount, item = item)
-        if (focusSettings.pokeFeedbackVibrate) {
-            VibrationHelper.vibrateCustom(
+        val item = DefaultIdleMicroActions.getOrNull(fingerCount - 1)
+        if (item != null) {
+            val nextCount = (idleMicroCounts[item.id] ?: 0) + 1
+            val nextMap = idleMicroCounts.toMutableMap().apply { put(item.id, nextCount) }
+            idleMicroCounts = nextMap
+            IdleMicroActionStore.saveTodayCounts(context, nextMap)
+            totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+            idleAutoUndo = IdleAutoCheckUndo(fingerCount = fingerCount, item = item)
+            FocusTimerService.startManualFocus(
                 context = context,
-                durationMs = 55,
-                gapMs = 30,
-                count = 1,
-                amplitudePercent = focusSettings.vibrateAmplitude
+                title = item.title,
+                seconds = item.durationMinutes * 60
             )
+            if (focusSettings.pokeFeedbackVibrate) {
+                VibrationHelper.vibrateCustom(
+                    context = context,
+                    durationMs = 55,
+                    gapMs = 30,
+                    count = 1,
+                    amplitudePercent = focusSettings.vibrateAmplitude
+                )
+            }
+            toastMessage = "手势[$fingerCount] 已开始「${item.title}」${item.durationMinutes}分钟倒计时 (+0.1专注币，5秒内可撤回)"
         }
-        toastMessage = "手势[$fingerCount] 已自动打卡「${item.title}」+0.1专注度（5秒内可撤回）"
     }
 
     val idleFingerDetector = remember {
@@ -1393,12 +1400,12 @@ fun FocusFlowApp() {
                 },
                 onRedeem = { item ->
                     val totalEarnedTenths = deepWorkRecords.values.sumOf { it.completedHours.size } * 10 + totalMicroChecks
-                    val totalSpentTenths = rewardRedemptions.sumOf { it.cost } * 10
+                    val totalSpentTenths = rewardRedemptions.sumOf { it.costTenths }
                     val balanceTenths = (totalEarnedTenths - totalSpentTenths).coerceAtLeast(0)
-                    val needTenths = item.cost * 10
+                    val needTenths = item.costTenths
                     if (balanceTenths < needTenths) {
                         val gapTenths = needTenths - balanceTenths
-                        toastMessage = "还差 ${formatTenths(gapTenths)} 个专注度就能兑换「${item.title}」"
+                        toastMessage = "还差 ${formatTenths(gapTenths)} 专注币就能兑换「${item.title}」"
                     } else {
                         val rec = FocusRewardStore.createRecord(item)
                         val updated = listOf(rec) + rewardRedemptions
@@ -1414,14 +1421,24 @@ fun FocusFlowApp() {
                             )
                         }
                         val remainTenths = (balanceTenths - needTenths).coerceAtLeast(0)
-                        toastMessage = "已兑换「${item.title}」(-${item.cost}块) · 剩余 ${formatTenths(remainTenths)} 专注度"
+                        if (item.countdownMinutes > 0) {
+                            FocusTimerService.startManualFocus(
+                                context = context,
+                                title = item.title,
+                                seconds = item.countdownMinutes * 60
+                            )
+                            selectedTab = 2
+                            toastMessage = "已兑换「${item.title}」(-${formatTenths(needTenths)}币)，开始倒数 ${item.countdownMinutes} 分钟 · 剩 ${formatTenths(remainTenths)} 币"
+                        } else {
+                            toastMessage = "已兑换「${item.title}」(-${formatTenths(needTenths)}币) · 剩余 ${formatTenths(remainTenths)} 专注币"
+                        }
                     }
                 },
                 onUndoRedemption = { rec ->
                     val updated = rewardRedemptions.filterNot { it.id == rec.id }
                     rewardRedemptions = updated
                     FocusRewardStore.saveRecords(context, updated)
-                    toastMessage = "已撤销「${rec.title}」，退回 +${rec.cost} 个专注块"
+                    toastMessage = "已撤销「${rec.title}」，退回 +${formatTenths(rec.costTenths)} 专注币"
                 },
                 onGoScoreboard = { selectedTab = 3 }
             )
@@ -1534,9 +1551,10 @@ fun FocusFlowApp() {
                             IdleMicroActionStore.saveTodayCounts(context, nextMap)
                             totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
                         }
+                        FocusTimerService.sendAction(context, FocusTimerService.ACTION_RETURN_AUTO)
                         idleAutoUndo = null
                         idleAutoUndoRemainSec = 0
-                        toastMessage = "已撤回「${pending.item.title}」自动打卡"
+                        toastMessage = "已撤回「${pending.item.title}」打卡并取消倒计时"
                     }
                 },
                 onDismissIdleMicro = {
@@ -1556,6 +1574,67 @@ fun FocusFlowApp() {
                     toastMessage = "已切换喝水页规格：${IdleMicroLayoutSpecs[nextLayout]}"
                 }
             )
+        }
+
+        // 手势自动触发倒计时后的 5 秒防误触撤回悬浮条（切到倒计时页后仍可一键撤回）
+        AnimatedVisibility(
+            visible = !showIdleMicroScreen && idleAutoUndo != null && idleAutoUndoRemainSec > 0,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+        ) {
+            val pending = idleAutoUndo
+            if (pending != null) {
+                Row(
+                    modifier = Modifier
+                        .shadow(12.dp, RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xF018181B))
+                        .border(1.dp, Color(0x66F59E0B), RoundedCornerShape(50))
+                        .padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "手势[${pending.fingerCount}] 开始「${pending.item.title}」${pending.item.durationMinutes}分钟倒计时",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFFEF4444))
+                            .clickable {
+                                val cur = idleMicroCounts[pending.item.id] ?: 0
+                                if (cur > 0) {
+                                    val nextMap = idleMicroCounts.toMutableMap()
+                                    if (cur <= 1) nextMap.remove(pending.item.id) else nextMap[pending.item.id] = cur - 1
+                                    idleMicroCounts = nextMap
+                                    IdleMicroActionStore.saveTodayCounts(context, nextMap)
+                                    totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                                }
+                                FocusTimerService.sendAction(context, FocusTimerService.ACTION_RETURN_AUTO)
+                                idleAutoUndo = null
+                                idleAutoUndoRemainSec = 0
+                                toastMessage = "已撤回「${pending.item.title}」打卡并取消倒计时"
+                            }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "撤回 (${idleAutoUndoRemainSec}s)",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
         }
 
         // 实时编辑浮层面板（透明紧凑，边调边看实时效果）

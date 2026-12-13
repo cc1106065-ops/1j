@@ -37,7 +37,9 @@ data class FocusRewardItem(
     val id: String,
     val title: String,
     val subtitle: String,
-    val cost: Int,
+    val cost: Int = 1,
+    val costTenths: Int = cost * 10, // 10 = 1.0 专注币，1 = 0.1 专注币
+    val countdownMinutes: Int = 0, // >0 表示兑换后直接自动启动对应分钟倒计时
     val priceTag: String = "",
     val badgeColor: Color,
     val isClothingTier: Boolean = false
@@ -47,7 +49,8 @@ data class RewardRedemptionRecord(
     val id: String,
     val itemId: String,
     val title: String,
-    val cost: Int,
+    val cost: Int = 1,
+    val costTenths: Int = cost * 10,
     val dateKey: String,
     val timeStr: String,
     val timestampMs: Long
@@ -254,40 +257,114 @@ val RewardStoreThemes: List<RewardStoreTheme> = listOf(
     )
 )
 
+// 自由时长兑换（10~60 分钟六档：每 10 分钟 = 0.1 专注币，兑换后直接开始倒计时）
+val FocusTimeTiers: List<FocusRewardItem> = listOf(
+    FocusRewardItem(
+        id = "free_time_10m",
+        title = "自由放松 / 看闲书 10 分钟",
+        subtitle = "换完直接倒数 10 分钟",
+        cost = 0,
+        costTenths = 1,
+        countdownMinutes = 10,
+        priceTag = "10分钟",
+        badgeColor = Color(0xFF0EA5E9)
+    ),
+    FocusRewardItem(
+        id = "free_time_20m",
+        title = "自由放松 / 看闲书 20 分钟",
+        subtitle = "换完直接倒数 20 分钟",
+        cost = 0,
+        costTenths = 2,
+        countdownMinutes = 20,
+        priceTag = "20分钟",
+        badgeColor = Color(0xFF06B6D4)
+    ),
+    FocusRewardItem(
+        id = "free_time_30m",
+        title = "自由放松 / 看闲书 30 分钟",
+        subtitle = "换完直接倒数 30 分钟",
+        cost = 0,
+        costTenths = 3,
+        countdownMinutes = 30,
+        priceTag = "30分钟",
+        badgeColor = Color(0xFF8B5CF6)
+    ),
+    FocusRewardItem(
+        id = "free_time_40m",
+        title = "自由放松 / 看闲书 40 分钟",
+        subtitle = "换完直接倒数 40 分钟",
+        cost = 0,
+        costTenths = 4,
+        countdownMinutes = 40,
+        priceTag = "40分钟",
+        badgeColor = Color(0xFF6366F1)
+    ),
+    FocusRewardItem(
+        id = "free_time_50m",
+        title = "自由放松 / 看闲书 50 分钟",
+        subtitle = "换完直接倒数 50 分钟",
+        cost = 0,
+        costTenths = 5,
+        countdownMinutes = 50,
+        priceTag = "50分钟",
+        badgeColor = Color(0xFFEC4899)
+    ),
+    FocusRewardItem(
+        id = "free_time_60m",
+        title = "自由放松 / 看闲书 60 分钟",
+        subtitle = "换完直接倒数 60 分钟",
+        cost = 0,
+        costTenths = 6,
+        countdownMinutes = 60,
+        priceTag = "60分钟",
+        badgeColor = Color(0xFFF59E0B)
+    )
+)
+
 val FocusDailyRewards: List<FocusRewardItem> = listOf(
     FocusRewardItem(
         id = "tv_episode",
         title = "看一集电视剧",
-        subtitle = "放松追剧 · 完整看 1 集，不带负罪感",
+        subtitle = "放松追剧 · 兑换后直接倒数 45 分钟",
         cost = 1,
+        costTenths = 10,
+        countdownMinutes = 45,
         badgeColor = Color(0xFF3B82F6)
     ),
     FocusRewardItem(
         id = "youtube_40m",
         title = "刷 40 分钟油管 (YouTube)",
-        subtitle = "自由刷收藏视频 · 痛快看满 40 分钟",
+        subtitle = "自由刷收藏视频 · 兑换后直接倒数 40 分钟",
         cost = 1,
+        costTenths = 10,
+        countdownMinutes = 40,
         badgeColor = Color(0xFFEF4444)
     ),
     FocusRewardItem(
         id = "leisure_read_30m",
         title = "看 30 分钟闲书 / 小说 / 漫画",
-        subtitle = "纯娱乐消遣 · 和学习完全无关",
-        cost = 1,
+        subtitle = "纯娱乐消遣 · 0.3 专注币，兑换后直接倒数 30 分钟",
+        cost = 0,
+        costTenths = 3,
+        countdownMinutes = 30,
         badgeColor = Color(0xFF8B5CF6)
     ),
     FocusRewardItem(
         id = "drink_bottle",
         title = "喝一瓶喜欢的饮料",
-        subtitle = "冰饮 / 奶茶 / 咖啡 · 2 个专注块解锁",
+        subtitle = "冰饮 / 奶茶 / 咖啡 · 2 枚专注币解锁",
         cost = 2,
+        costTenths = 20,
+        countdownMinutes = 0,
         badgeColor = Color(0xFF06B6D4)
     ),
     FocusRewardItem(
         id = "tastien_burger",
         title = "吃一个塔斯汀汉堡",
-        subtitle = "香脆中国汉堡 · 4 个专注块解锁",
+        subtitle = "香脆中国汉堡 · 4 枚专注币解锁",
         cost = 4,
+        costTenths = 40,
+        countdownMinutes = 0,
         badgeColor = Color(0xFFF59E0B)
     )
 )
@@ -371,12 +448,15 @@ object FocusRewardStore {
             val list = mutableListOf<RewardRedemptionRecord>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
+                val legacyCost = obj.optInt("cost", 1).coerceAtLeast(0)
+                val ct = obj.optInt("costTenths", legacyCost * 10).coerceAtLeast(1)
                 list.add(
                     RewardRedemptionRecord(
                         id = obj.optString("id"),
                         itemId = obj.optString("itemId"),
                         title = obj.optString("title"),
-                        cost = obj.optInt("cost", 1).coerceAtLeast(1),
+                        cost = legacyCost,
+                        costTenths = ct,
                         dateKey = obj.optString("dateKey"),
                         timeStr = obj.optString("timeStr"),
                         timestampMs = obj.optLong("timestampMs", 0L)
@@ -397,6 +477,7 @@ object FocusRewardStore {
             obj.put("itemId", r.itemId)
             obj.put("title", r.title)
             obj.put("cost", r.cost)
+            obj.put("costTenths", r.costTenths)
             obj.put("dateKey", r.dateKey)
             obj.put("timeStr", r.timeStr)
             obj.put("timestampMs", r.timestampMs)
@@ -416,6 +497,7 @@ object FocusRewardStore {
             itemId = item.id,
             title = item.title,
             cost = item.cost,
+            costTenths = item.costTenths,
             dateKey = dayFmt.format(d),
             timeStr = hmFmt.format(d),
             timestampMs = now
@@ -458,7 +540,7 @@ fun FocusRewardScreen(
         deepWorkRecords.values.sumOf { it.completedHours.size } * 10 + totalMicroChecks
     }
     val totalSpentTenths = remember(redemptions) {
-        redemptions.sumOf { it.cost * 10 }
+        redemptions.sumOf { it.costTenths }
     }
     val availableTenths = (totalEarnedTenths - totalSpentTenths).coerceAtLeast(0)
     val todayRedemptions = remember(redemptions, todayKey) {
@@ -496,7 +578,7 @@ fun FocusRewardScreen(
                             color = theme.titleColor
                         )
                         Text(
-                            text = "每完成 1 个专注度 = 1 个专注块，自由攒块换奖励",
+                            text = "1 小时专注 = 1 专注币 (¥8) · 1 次微行动 = 0.1 币 (¥0.8)",
                             fontSize = 11.sp,
                             color = theme.subColor,
                             maxLines = 1,
@@ -617,7 +699,7 @@ fun FocusRewardScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "当前可用专注块",
+                                text = "当前可用专注币",
                                 fontSize = 11.sp,
                                 color = theme.heroSubText,
                                 fontWeight = FontWeight.Medium
@@ -630,7 +712,7 @@ fun FocusRewardScreen(
                                     color = theme.heroText
                                 )
                                 Text(
-                                    text = "块（约折合 ¥${formatYuanFromTenths(availableTenths)}）",
+                                    text = "专注币（约折合 ¥${formatYuanFromTenths(availableTenths)}）",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = theme.heroSubText,
@@ -642,6 +724,102 @@ fun FocusRewardScreen(
                             HeroStatCol("今日完成", "+${formatTenths(todayEarnedTenths)}", theme.heroText, theme.heroSubText)
                             HeroStatCol("累计赚到", formatTenths(totalEarnedTenths), theme.heroText, theme.heroSubText)
                             HeroStatCol("累计已换", formatTenths(totalSpentTenths), theme.heroText, theme.heroSubText)
+                        }
+                    }
+                }
+            }
+
+            // 3.5 自由时长兑换（10~60分钟 6档 · 换完直接启动倒计时）
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(theme.cardBg)
+                        .border(1.dp, theme.cardBorder, RoundedCornerShape(20.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "自由时长兑换 · 换完直接倒计时",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black,
+                                color = theme.titleColor
+                            )
+                            Text(
+                                text = "看闲书 / 自由放松 / 随便复习 · 每 10 分钟 = 0.1 专注币，点完立刻开倒数",
+                                fontSize = 11.sp,
+                                color = theme.subColor
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(theme.accentColor.copy(alpha = 0.15f))
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text("0.1币/10分", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = theme.accentColor)
+                        }
+                    }
+
+                    // 6 档时长网格（2 行 × 3 列）
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FocusTimeTiers.chunked(3).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowItems.forEach { tier ->
+                                    val can = availableTenths >= tier.costTenths
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (can) tier.badgeColor.copy(alpha = if (theme.isLight) 0.10f else 0.22f) else theme.lockedBg)
+                                            .border(
+                                                1.dp,
+                                                if (can) tier.badgeColor.copy(alpha = 0.55f) else theme.cardBorder,
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable { onRedeem(tier) }
+                                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = tier.priceTag,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = if (can) tier.badgeColor else theme.lockedText
+                                        )
+                                        Text(
+                                            text = "${formatTenths(tier.costTenths)} 专注币",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (can) theme.titleColor else theme.lockedText
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(if (can) tier.badgeColor else theme.cardBorder)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = if (can) "开倒数" else "差 ${formatTenths(tier.costTenths - availableTenths)}",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (can) Color.White else theme.lockedText
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -693,7 +871,7 @@ fun FocusRewardScreen(
                                 color = theme.titleColor
                             )
                             Text(
-                                text = "平均 8 元 ≈ 1 个专注块，40–80 元五档自由挑",
+                                text = "平均 8 元 ≈ 1 专注币，40–80 元五档自由挑",
                                 fontSize = 11.sp,
                                 color = theme.subColor
                             )
@@ -704,7 +882,7 @@ fun FocusRewardScreen(
                                 .background(theme.accentColor.copy(alpha = 0.15f))
                                 .padding(horizontal = 9.dp, vertical = 4.dp)
                         ) {
-                            Text("¥8 ≈ 1 块", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = theme.accentColor)
+                            Text("¥8 ≈ 1 币", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = theme.accentColor)
                         }
                     }
 
@@ -810,7 +988,7 @@ fun FocusRewardScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${rec.dateKey} ${rec.timeStr} · 消耗 ${rec.cost} 专注块",
+                                        text = "${rec.dateKey} ${rec.timeStr} · 消耗 ${formatTenths(rec.costTenths)} 专注币",
                                         fontSize = 10.sp,
                                         color = theme.subColor
                                     )
@@ -853,7 +1031,7 @@ private fun RewardItemCard(
     theme: RewardStoreTheme,
     onRedeem: () -> Unit
 ) {
-    val costTenths = item.cost * 10
+    val costTenths = item.costTenths
     val canRedeem = balanceTenths >= costTenths
     val progress = (balanceTenths.toFloat() / costTenths.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
     val shortageTenths = (costTenths - balanceTenths).coerceAtLeast(0)
@@ -904,7 +1082,7 @@ private fun RewardItemCard(
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = "${item.cost} 专注块",
+                            text = "${formatTenths(item.costTenths)} 专注币",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = item.badgeColor
@@ -927,7 +1105,7 @@ private fun RewardItemCard(
                     .padding(horizontal = 14.dp, vertical = 7.dp)
             ) {
                 Text(
-                    text = if (canRedeem) "立即兑换" else "差 ${formatTenths(shortageTenths)} 块",
+                    text = if (canRedeem) (if (item.countdownMinutes > 0) "兑换并倒数" else "立即兑换") else "差 ${formatTenths(shortageTenths)} 币",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (canRedeem) Color.White else theme.lockedText
@@ -936,7 +1114,7 @@ private fun RewardItemCard(
         }
 
         // 底部精致进度条（多块奖励一眼看出攒到哪了）
-        if (item.cost > 1) {
+        if (item.costTenths > 10) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -964,7 +1142,7 @@ private fun ClothingTierCard(
     modifier: Modifier = Modifier,
     onRedeem: () -> Unit
 ) {
-    val costTenths = item.cost * 10
+    val costTenths = item.costTenths
     val canRedeem = balanceTenths >= costTenths
     val progress = (balanceTenths.toFloat() / costTenths.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
     val shortageTenths = (costTenths - balanceTenths).coerceAtLeast(0)
@@ -990,7 +1168,7 @@ private fun ClothingTierCard(
             color = if (canRedeem) item.badgeColor else theme.titleColor
         )
         Text(
-            text = "需 ${item.cost} 专注块",
+            text = "需 ${formatTenths(item.costTenths)} 专注币",
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             color = theme.subColor
@@ -1017,7 +1195,7 @@ private fun ClothingTierCard(
                 .padding(horizontal = 9.dp, vertical = 3.dp)
         ) {
             Text(
-                text = if (canRedeem) "可兑换" else "差 ${formatTenths(shortageTenths)} 块",
+                text = if (canRedeem) "可兑换" else "差 ${formatTenths(shortageTenths)} 币",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (canRedeem) Color.White else theme.lockedText

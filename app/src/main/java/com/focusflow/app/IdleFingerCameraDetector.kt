@@ -128,10 +128,21 @@ class IdleFingerCameraDetector(
                 val chars = cm.getCameraCharacteristics(frontId)
                 sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 270
                 val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                chosenFpsRange = fpsRanges
-                    ?.filter { it.upper in 10..20 }
-                    ?.minByOrNull { it.upper }
-                    ?: fpsRanges?.minByOrNull { it.upper }
+                var bestFps: Range<Int>? = null
+                if (fpsRanges != null) {
+                    for (r in fpsRanges) {
+                        val up = r.upper
+                        if (up in 10..20) {
+                            if (bestFps == null || up < bestFps.upper) bestFps = r
+                        }
+                    }
+                    if (bestFps == null) {
+                        for (r in fpsRanges) {
+                            if (bestFps == null || r.upper < bestFps.upper) bestFps = r
+                        }
+                    }
+                }
+                chosenFpsRange = bestFps
 
                 val streamMap = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                 val sizes = streamMap?.getOutputSizes(ImageFormat.YUV_420_888) ?: emptyArray()
@@ -157,14 +168,16 @@ class IdleFingerCameraDetector(
                         r.acquireLatestImage()
                     } catch (_: Exception) {
                         null
-                    } ?: return@setOnImageAvailableListener
-                    try {
-                        processImage(img)
-                    } catch (_: Exception) {
-                    } finally {
+                    }
+                    if (img != null) {
                         try {
-                            img.close()
+                            processImage(img)
                         } catch (_: Exception) {
+                        } finally {
+                            try {
+                                img.close()
+                            } catch (_: Exception) {
+                            }
                         }
                     }
                 }, handler)
@@ -226,7 +239,7 @@ class IdleFingerCameraDetector(
                                 session.setRepeatingRequest(req, null, handler)
                                 _state.value = IdleFingerDetectState(
                                     active = true,
-                                    statusText = "镜头就绪 · 举手比 1–5 稳定 1 秒打卡"
+                                    statusText = "镜头就绪 · 比 1–5 稳 1 秒直接倒计时"
                                 )
                             } catch (_: Exception) {
                                 stopCamera()
@@ -537,7 +550,7 @@ class IdleFingerCameraDetector(
                     active = true,
                     detectedFingers = 0,
                     stabilityProgress = 0f,
-                    statusText = "镜头就绪 · 举手比 1–5 稳定 1 秒打卡"
+                    statusText = "镜头就绪 · 比 1–5 稳 1 秒直接倒计时"
                 )
             }
             return
@@ -566,7 +579,7 @@ class IdleFingerCameraDetector(
                 active = true,
                 detectedFingers = bestCount,
                 stabilityProgress = 1f,
-                statusText = "已识别手势 [$bestCount] · 自动打卡完成"
+                statusText = "已识别手势 [$bestCount] · 开始倒计时"
             )
             mainHandler.post {
                 onFingerConfirmed(bestCount)
