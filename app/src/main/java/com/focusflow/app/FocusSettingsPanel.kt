@@ -1,6 +1,9 @@
 package com.focusflow.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -115,7 +118,15 @@ fun loadFocusSettings(context: Context): FocusSettings {
         finishExtendBannerSec = p.getInt("set_finish_banner_sec", 15).coerceIn(0, 60),
         pomodoroWorkMinutes = p.getInt("set_pomo_work_min", 45).coerceIn(5, 180),
         pomodoroBreakMinutes = p.getInt("set_pomo_break_min", 10).coerceIn(1, 60),
-        pomodoroTotalRounds = p.getInt("set_pomo_rounds", 4).coerceIn(0, 20)
+        pomodoroTotalRounds = p.getInt("set_pomo_rounds", 4).coerceIn(0, 20),
+        syncMqttEnabled = p.getBoolean("set_sync_mqtt_on", false),
+        syncPassphrase = p.getString("set_sync_pass", "") ?: "",
+        syncMqttHost = (p.getString("set_sync_mqtt_host", "broker.emqx.io") ?: "broker.emqx.io").ifBlank { "broker.emqx.io" },
+        syncMqttPort = p.getInt("set_sync_mqtt_port", 1883).coerceIn(1, 65535),
+        syncSupabaseEnabled = p.getBoolean("set_sync_supa_on", false),
+        syncSupabaseUrl = p.getString("set_sync_supa_url", "") ?: "",
+        syncSupabaseKey = p.getString("set_sync_supa_key", "") ?: "",
+        syncIncludeGestures = p.getBoolean("set_sync_gestures", true)
     )
 }
 
@@ -188,14 +199,23 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_pomo_work_min", s.pomodoroWorkMinutes)
         .putInt("set_pomo_break_min", s.pomodoroBreakMinutes)
         .putInt("set_pomo_rounds", s.pomodoroTotalRounds)
+        .putBoolean("set_sync_mqtt_on", s.syncMqttEnabled)
+        .putString("set_sync_pass", s.syncPassphrase)
+        .putString("set_sync_mqtt_host", s.syncMqttHost)
+        .putInt("set_sync_mqtt_port", s.syncMqttPort)
+        .putBoolean("set_sync_supa_on", s.syncSupabaseEnabled)
+        .putString("set_sync_supa_url", s.syncSupabaseUrl)
+        .putString("set_sync_supa_key", s.syncSupabaseKey)
+        .putBoolean("set_sync_gestures", s.syncIncludeGestures)
         .apply()
 }
 
 private enum class SettingsTab(val label: String) {
-    SOUND("20种声景"),
-    TICK_VIB("滴滴与振动"),
-    MOTION("手势与语音"),
-    SYSTEM("亮度与更新")
+    SOUND("声景"),
+    TICK_VIB("滴滴振动"),
+    MOTION("手势语音"),
+    SYNC("多机同步"),
+    SYSTEM("亮度更新")
 }
 
 @Composable
@@ -251,7 +271,7 @@ fun FocusSettingsPanel(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             SettingsTab.entries.forEach { tab ->
                 val selected = activeTab == tab
@@ -266,7 +286,8 @@ fun FocusSettingsPanel(
                 ) {
                     Text(
                         text = tab.label,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
+                        maxLines = 1,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) Color.White else PanelInk
                     )
@@ -302,6 +323,11 @@ fun FocusSettingsPanel(
                     onChange = onChange,
                     onToggleVoice = onToggleVoice,
                     onToggleAirWave = onToggleAirWave
+                )
+                SettingsTab.SYNC -> SyncSettingsSection(
+                    context = context,
+                    settings = settings,
+                    onChange = onChange
                 )
                 SettingsTab.SYSTEM -> SystemUpdateSection(
                     context = context,
@@ -2056,5 +2082,270 @@ private fun VibSliderRow(
             modifier = Modifier.weight(1f)
         )
         Text(valueText, fontSize = 11.sp, color = PanelAccent, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
+    }
+}
+
+
+@Composable
+private fun SyncSettingsSection(
+    context: Context,
+    settings: FocusSettings,
+    onChange: (FocusSettings) -> Unit
+) {
+    val syncUi by CloudSyncManager.uiState.collectAsState()
+    var passInput by remember(settings.syncPassphrase) { mutableStateOf(settings.syncPassphrase) }
+    var mqttHostInput by remember(settings.syncMqttHost) { mutableStateOf(settings.syncMqttHost) }
+    var supaUrlInput by remember(settings.syncSupabaseUrl) { mutableStateOf(settings.syncSupabaseUrl) }
+    var supaKeyInput by remember(settings.syncSupabaseKey) { mutableStateOf(settings.syncSupabaseKey) }
+    var showSqlGuide by remember { mutableStateOf(false) }
+    var showMqttAdvanced by remember { mutableStateOf(false) }
+    var actionHint by remember { mutableStateOf("") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 顶部实时状态卡 + 一键安全上传/拉取
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFFF3F0FF))
+                .border(1.dp, Color(0xFFD9D0FF), RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("双引擎跨网实时同步（防覆盖保护已开启）", fontSize = 13.sp, fontWeight = FontWeight.Black, color = PanelInk)
+            Text(
+                text = "方案一 (MQTT秒推)：${syncUi.mqttStatus}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (syncUi.mqttStatus.startsWith("已连接")) Color(0xFF15803D) else PanelSub
+            )
+            Text(
+                text = "方案二 (Supabase云库)：${syncUi.supabaseStatus}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (syncUi.supabaseStatus.startsWith("已连接")) Color(0xFF15803D) else PanelSub
+            )
+            Text(
+                text = if (syncUi.lastSyncTime.isNotBlank()) "最近记录：${syncUi.lastSyncTime} · ${syncUi.lastSyncSummary}" else "状态：${syncUi.lastSyncSummary}",
+                fontSize = 10.sp,
+                color = PanelSub
+            )
+            if (actionHint.isNotBlank()) {
+                Text(actionHint, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PanelAccent)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelAccent)
+                        .clickable {
+                            actionHint = "正在上传本机数据…"
+                            CloudSyncManager.forcePushNow(context, settings) { msg ->
+                                actionHint = msg
+                            }
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("立即上传本机", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelInk)
+                        .clickable {
+                            actionHint = "正在拉取并智能合并…"
+                            CloudSyncManager.forcePullNow(context, settings) { msg ->
+                                actionHint = msg
+                            }
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("拉取云端合并", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+            Text(
+                text = "安全提示：覆盖安装不会删老数据。先在已有余额的 OPPO A3 上填暗号并点「立即上传本机」，再去另一台手机填同一暗号即可无损同步。",
+                fontSize = 10.sp,
+                color = Color(0xFF5B4A8A)
+            )
+        }
+
+        // 共享加密同步暗号
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(PanelCard)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("第一步：设置两台手机共用的「同步暗号」", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+            Text("用于 AES-256 端到端加密与私密房间号，两台手机填完全一样的暗号即可（无需注册登录）", fontSize = 10.sp, color = PanelSub)
+            OutlinedTextField(
+                value = passInput,
+                onValueChange = {
+                    passInput = it
+                    onChange(settings.copy(syncPassphrase = it.trim()))
+                },
+                placeholder = { Text("例如：myfocus2026（建议 6 位以上）", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // 方案一：MQTT 0.5~2秒实时推送
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(PanelCard)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("方案一：加密暗号 1 秒实时推送 (MQTT)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                    Text("不限 Wi-Fi，4G/5G 远程出差 0.5~2 秒到达，零配置直接用", fontSize = 10.sp, color = PanelSub)
+                }
+                Switch(
+                    checked = settings.syncMqttEnabled,
+                    onCheckedChange = { onChange(settings.copy(syncMqttEnabled = it)) }
+                )
+            }
+            Text(
+                text = if (showMqttAdvanced) "收起高级服务器地址 ▲" else "自定义 MQTT 服务器（默认 broker.emqx.io）▼",
+                fontSize = 10.sp,
+                color = PanelAccent,
+                modifier = Modifier.clickable { showMqttAdvanced = !showMqttAdvanced }
+            )
+            if (showMqttAdvanced) {
+                OutlinedTextField(
+                    value = mqttHostInput,
+                    onValueChange = {
+                        mqttHostInput = it
+                        onChange(settings.copy(syncMqttHost = it.trim().ifBlank { "broker.emqx.io" }))
+                    },
+                    label = { Text("MQTT 服务器域名", fontSize = 11.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // 方案二：Supabase 免费云数据库永久备份
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(PanelCard)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("方案二：Supabase 云数据库永久备份", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                    Text("每 6 秒同步 + 云端永久存档，换新手机/重装也能找回全部专注币", fontSize = 10.sp, color = PanelSub)
+                }
+                Switch(
+                    checked = settings.syncSupabaseEnabled,
+                    onCheckedChange = { onChange(settings.copy(syncSupabaseEnabled = it)) }
+                )
+            }
+            OutlinedTextField(
+                value = supaUrlInput,
+                onValueChange = {
+                    supaUrlInput = it
+                    onChange(settings.copy(syncSupabaseUrl = it.trim()))
+                },
+                label = { Text("Supabase Project URL", fontSize = 11.sp) },
+                placeholder = { Text("https://xxxx.supabase.co", fontSize = 11.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = supaKeyInput,
+                onValueChange = {
+                    supaKeyInput = it
+                    onChange(settings.copy(syncSupabaseKey = it.trim()))
+                },
+                label = { Text("Supabase Anon / Publishable Key", fontSize = 11.sp) },
+                placeholder = { Text("粘贴项目 API Key", fontSize = 11.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showSqlGuide) "收起建表 SQL ▲" else "查看 Supabase 4 行建表 SQL ▼",
+                    fontSize = 10.sp,
+                    color = PanelAccent,
+                    modifier = Modifier.clickable { showSqlGuide = !showSqlGuide }
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFEAEAF2))
+                        .clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("supabase_sql", CloudSyncManager.SUPABASE_SETUP_SQL))
+                            Toast.makeText(context, "已复制建表 SQL，去 Supabase SQL Editor 粘贴运行即可", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("一键复制 SQL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                }
+            }
+            if (showSqlGuide) {
+                Text(
+                    text = CloudSyncManager.SUPABASE_SETUP_SQL,
+                    fontSize = 10.sp,
+                    color = PanelInk,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White)
+                        .border(1.dp, Color(0xFFE0E0E8), RoundedCornerShape(8.dp))
+                        .padding(8.dp)
+                )
+            }
+        }
+
+        // 手势设置同步开关
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(PanelCard)
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("同步手势设置（上戳 / 下戳 / 连戳 / 虚晃 / 敲桌）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("开启后两台手机的手势动作保持一致；想分开设置可关闭", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.syncIncludeGestures,
+                onCheckedChange = { onChange(settings.copy(syncIncludeGestures = it)) }
+            )
+        }
     }
 }

@@ -147,7 +147,16 @@ data class FocusSettings(
     // 番茄钟「干活 + 休息自动循环」默认参数
     val pomodoroWorkMinutes: Int = 45,
     val pomodoroBreakMinutes: Int = 10,
-    val pomodoroTotalRounds: Int = 4 // 0=无限循环
+    val pomodoroTotalRounds: Int = 4, // 0=无限循环
+    // 多机实时同步（方案一：AES-256 加密 MQTT 0.5~2秒秒推 + 方案二：Supabase 免费云数据库永久备份）
+    val syncMqttEnabled: Boolean = false,
+    val syncPassphrase: String = "",
+    val syncMqttHost: String = "broker.emqx.io",
+    val syncMqttPort: Int = 1883,
+    val syncSupabaseEnabled: Boolean = false,
+    val syncSupabaseUrl: String = "",
+    val syncSupabaseKey: String = "",
+    val syncIncludeGestures: Boolean = true
 )
 
 data class TimerState(

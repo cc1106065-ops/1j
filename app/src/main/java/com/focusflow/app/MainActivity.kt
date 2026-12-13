@@ -477,9 +477,29 @@ fun FocusFlowApp() {
         saveStyleConfig(context, idx, next)
     }
 
+    var isApplyingRemoteSync by remember { mutableStateOf(false) }
+
     val updateSettings: (FocusSettings) -> Unit = { next ->
+        val prev = focusSettings
+        val gestureChanged = prev.motionSensitivity != next.motionSensitivity ||
+            prev.pokeUpActionIndex != next.pokeUpActionIndex ||
+            prev.pokeDownActionIndex != next.pokeDownActionIndex ||
+            prev.pokeCenterActionIndex != next.pokeCenterActionIndex ||
+            prev.rewardPokeUpActionIndex != next.rewardPokeUpActionIndex ||
+            prev.rewardPokeDownActionIndex != next.rewardPokeDownActionIndex ||
+            prev.proximityWaveEnabled != next.proximityWaveEnabled ||
+            prev.proximityWaveActionIndex != next.proximityWaveActionIndex ||
+            prev.deskDoubleTapEnabled != next.deskDoubleTapEnabled ||
+            prev.deskDoubleTapSensitivity != next.deskDoubleTapSensitivity ||
+            prev.deskDoubleTapActionIndex != next.deskDoubleTapActionIndex ||
+            prev.pokeDoubleUpEnabled != next.pokeDoubleUpEnabled ||
+            prev.pokeDoubleUpActionIndex != next.pokeDoubleUpActionIndex
         focusSettings = next
         saveFocusSettings(context, next)
+        if (gestureChanged && !isApplyingRemoteSync) {
+            CloudSyncManager.markGesturesLocallyModified(context)
+            CloudSyncManager.notifyLocalChanged(context, next)
+        }
     }
 
     // 同步音量与默认预设到声音引擎
@@ -940,6 +960,43 @@ fun FocusFlowApp() {
     var idleMicroDateKey by remember { mutableStateOf(IdleMicroActionStore.todayKey()) }
     var idleMicroCounts by remember { mutableStateOf(IdleMicroActionStore.loadTodayCounts(context)) }
     var totalMicroChecks by remember { mutableIntStateOf(IdleMicroActionStore.loadAllTimeTotalChecks(context)) }
+
+    // 双引擎多机同步（方案一 MQTT 实时秒推 + 方案二 Supabase 云端持久备份）
+    LaunchedEffect(
+        focusSettings.syncMqttEnabled,
+        focusSettings.syncPassphrase,
+        focusSettings.syncMqttHost,
+        focusSettings.syncMqttPort,
+        focusSettings.syncSupabaseEnabled,
+        focusSettings.syncSupabaseUrl,
+        focusSettings.syncSupabaseKey,
+        focusSettings.syncIncludeGestures
+    ) {
+        CloudSyncManager.startOrUpdate(context, focusSettings) { mergedSettings ->
+            isApplyingRemoteSync = true
+            deepWorkRecords = DeepWorkStore.loadAll(context)
+            idleMicroCounts = IdleMicroActionStore.loadTodayCounts(context)
+            totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+            rewardRedemptions = FocusRewardStore.loadRecords(context)
+            weekGoal = DeepWorkStore.loadWeekGoal(context)
+            if (mergedSettings != null) {
+                focusSettings = mergedSettings
+            }
+            toastMessage = "已同步另一台手机的最新专注数据"
+            isApplyingRemoteSync = false
+        }
+    }
+
+    var localSyncBootstrapped by remember { mutableStateOf(false) }
+    LaunchedEffect(deepWorkRecords, idleMicroCounts, totalMicroChecks, rewardRedemptions, weekGoal) {
+        if (!localSyncBootstrapped) {
+            localSyncBootstrapped = true
+            return@LaunchedEffect
+        }
+        if (!isApplyingRemoteSync) {
+            CloudSyncManager.notifyLocalChanged(context, focusSettings)
+        }
+    }
     var idleAutoUndo by remember { mutableStateOf<IdleAutoCheckUndo?>(null) }
     var idleAutoUndoRemainSec by remember { mutableIntStateOf(0) }
     var activityLifecycleActive by remember { mutableStateOf(true) }
@@ -1648,6 +1705,7 @@ fun FocusFlowApp() {
                     }
                 },
                 onUndoRedemption = { rec ->
+                    CloudSyncManager.recordDeletedRewardId(context, rec.id)
                     val updated = rewardRedemptions.filterNot { it.id == rec.id }
                     rewardRedemptions = updated
                     FocusRewardStore.saveRecords(context, updated)
@@ -1816,6 +1874,7 @@ fun FocusFlowApp() {
                         if (!recId.isNullOrBlank()) {
                             val targetRec = rewardRedemptions.firstOrNull { it.id == recId }
                             if (targetRec != null) {
+                                CloudSyncManager.recordDeletedRewardId(context, recId)
                                 val updated = rewardRedemptions.filterNot { it.id == recId }
                                 rewardRedemptions = updated
                                 FocusRewardStore.saveRecords(context, updated)

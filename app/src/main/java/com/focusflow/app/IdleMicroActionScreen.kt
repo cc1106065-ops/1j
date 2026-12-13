@@ -503,6 +503,25 @@ object IdleMicroActionStore {
             0
         }
     }
+
+    /** 导出全部历史日期的喝水/微行动打卡记录用于多机云同步 */
+    fun exportAllJson(context: Context): JSONObject {
+        val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_DATA, null) ?: return JSONObject()
+        return try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+    }
+
+    /** 写入已安全合并（取较大值）的全部历史喝水/微行动记录 */
+    fun importMergedJson(context: Context, mergedRoot: JSONObject) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DATA, mergedRoot.toString())
+            .apply()
+    }
 }
 
 

@@ -83,6 +83,7 @@ class StandMotionDetector(
     private var pendingFirstUpMs = 0L
     private var pendingFirstUpPeak = 0f
     private var pendingSingleUpRunnable: Runnable? = null
+    private var pendingCenterPokeRunnable: Runnable? = null
 
     private var internalState = StandMotionState.DISABLED
     private var stillSinceMs = 0L
@@ -110,6 +111,8 @@ class StandMotionDetector(
         private const val COOLDOWN_MS = 1400L
         private const val TOUCH_RELEASE_COOLDOWN_MS = 900L
         private const val TOUCH_STUCK_TIMEOUT_MS = 2500L
+        // 只对「戳屏幕/正面(CENTER)」延迟 0.2 秒确认：若期间检测到真实触屏点击（如点「收拾屋子」），立刻取消不误触发；上戳/下戳不延迟
+        private const val CENTER_POKE_DELAY_MS = 200L
     }
 
     fun updateConfig(isEnabled: Boolean, sensitivityLevel: Int, isDoubleUpEnabled: Boolean = false) {
@@ -134,8 +137,11 @@ class StandMotionDetector(
         val now = SystemClock.elapsedRealtime()
         lastTouchActivityMs = now
         screenTouching = touching
+        // 只要检测到真实触屏（按下或松手），立刻取消等待中的 0.2 秒「戳屏幕」延迟判定，防止点击按钮被误判成戳屏幕
+        clearPendingCenterPoke()
         if (!enabled) return
         if (touching) {
+            clearPendingDoubleUp()
             stillSinceMs = 0L
             setState(StandMotionState.TOUCH_PAUSED)
         } else {
@@ -152,6 +158,7 @@ class StandMotionDetector(
     fun onScreenTouchMove() {
         if (screenTouching) {
             lastTouchActivityMs = SystemClock.elapsedRealtime()
+            clearPendingCenterPoke()
         }
     }
 
@@ -180,9 +187,15 @@ class StandMotionDetector(
         pendingFirstUpPeak = 0f
     }
 
+    private fun clearPendingCenterPoke() {
+        pendingCenterPokeRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingCenterPokeRunnable = null
+    }
+
     fun stopListening() {
         enabled = false
         clearPendingDoubleUp()
+        clearPendingCenterPoke()
         try {
             sensorManager?.unregisterListener(this)
         } catch (_: Exception) {
@@ -351,11 +364,23 @@ class StandMotionDetector(
                     abs(aUp) >= abs(aFront) * 0.90f &&
                     (gyroConfirmed || abs(aUp) >= verticalTrigger * 1.25f)
                 if (isFrontPoke) {
+                    clearPendingCenterPoke()
                     cooldownUntilMs = now + COOLDOWN_MS
                     stillSinceMs = 0L
                     accelMotionEma = 1.5f
                     setState(StandMotionState.COOLDOWN)
-                    onTriggered(PokeDirection.CENTER)
+                    val triggerAtMs = now
+                    val r = Runnable {
+                        pendingCenterPokeRunnable = null
+                        val checkNow = SystemClock.elapsedRealtime()
+                        // 0.2 秒窗口内如果发生了真实触屏点击（例如点击「收拾屋子」），直接放弃触发
+                        if (!enabled || screenTouching || (checkNow - lastTouchActivityMs) < 350L || lastTouchActivityMs >= triggerAtMs - 80L) {
+                            return@Runnable
+                        }
+                        onTriggered(PokeDirection.CENTER)
+                    }
+                    pendingCenterPokeRunnable = r
+                    mainHandler.postDelayed(r, CENTER_POKE_DELAY_MS)
                 } else if (isVerticalPoke) {
                     val dir = if (aUp > 0f) PokeDirection.UP else PokeDirection.DOWN
                     if (dir == PokeDirection.UP && doubleUpEnabled) {
