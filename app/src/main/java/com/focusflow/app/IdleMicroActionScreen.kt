@@ -686,7 +686,7 @@ fun IdleMicroActionScreen(
             val c = counts[item.id] ?: 0
             if (c > 0) "${item.title}×$c" else null
         }
-        if (parts.isEmpty()) "每次打卡 +0.1 专注币（约 ¥0.8）· 支持点圆点或比 1–5 手势"
+        if (parts.isEmpty()) "空档动起来，点卡片或比 1–5 手势打卡"
         else "今日：${parts.joinToString(" · ")}"
     }
 
@@ -856,7 +856,7 @@ fun IdleMicroActionScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "手势[${autoUndo.fingerCount}] 已打卡「${autoUndo.item.title}」+0.1专注币",
+                        text = if (autoUndo.fingerCount > 0) "手势[${autoUndo.fingerCount}] 已打卡「${autoUndo.item.title}」" else "已打卡「${autoUndo.item.title}」",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -958,31 +958,7 @@ private fun IdleBottomSwitchPills(
                 }
             }
         }
-        if (fingerState.active) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (fingerState.detectedFingers > 0) theme.doneAccent.copy(alpha = 0.22f)
-                        else theme.pillBg
-                    )
-                    .border(
-                        1.dp,
-                        if (fingerState.detectedFingers > 0) theme.doneAccent else theme.pillBorder,
-                        RoundedCornerShape(50)
-                    )
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = fingerState.statusText,
-                    color = if (fingerState.detectedFingers > 0) theme.doneAccent else theme.pillText,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+
     }
 }
 
@@ -1276,7 +1252,7 @@ private fun IdleLayoutCenteredFiveCards(
                             .padding(horizontal = 13.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = if (done) "✓ ×$cnt" else "+0.1",
+                            text = if (done) "✓ ×$cnt" else "打卡",
                             color = if (done) theme.doneCheckInk else item.accentColor,
                             fontSize = if (isLandscape) 15.sp else 13.sp,
                             fontWeight = FontWeight.Black
@@ -1523,24 +1499,12 @@ private fun AppleTileCell(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Text(
-                text = item.durationLabel,
-                color = theme.rowDurationColor,
-                fontSize = if (isLandscape) 13.sp else 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "+0.1",
-                color = item.accentColor,
-                fontSize = if (isLandscape) 16.sp else 14.sp,
-                fontWeight = FontWeight.Black
-            )
-        }
+        Text(
+            text = item.durationLabel,
+            color = theme.rowDurationColor,
+            fontSize = if (isLandscape) 14.sp else 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 
@@ -1621,7 +1585,7 @@ private fun IdleLayoutEditorialVerticalClock(
                         Text("0${idx + 1}", color = item.accentColor, fontSize = 18.sp, fontWeight = FontWeight.Black)
                         Column {
                             Text(item.title, color = theme.rowTitleColor, fontSize = 18.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${item.durationLabel} · +0.1 专注币", color = theme.rowDurationColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(item.durationLabel, color = theme.rowDurationColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     Box(
@@ -1748,7 +1712,7 @@ private fun IdleLayoutGestureBigButtons(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (done) "今日已做 $cnt 次" else "+0.1 专注币",
+                        text = if (done) "今日已做 $cnt 次" else item.durationLabel,
                         color = if (done) theme.doneAccent else item.accentColor,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -1917,7 +1881,7 @@ private fun IdleActionRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "今日已完成 $count 次 · +${String.format(Locale.US, "%.1f", count * 0.1f)} 专注度",
+                            text = "今日已完成 $count 次",
                             color = theme.doneAccent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold

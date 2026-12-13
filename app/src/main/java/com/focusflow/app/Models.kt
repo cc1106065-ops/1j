@@ -163,7 +163,8 @@ data class TimerState(
     val pomodoroRound: Int = 0,
     val pomodoroTotalRounds: Int = 0,
     val pomodoroWorkMinutes: Int = 45,
-    val pomodoroBreakMinutes: Int = 10
+    val pomodoroBreakMinutes: Int = 10,
+    val activeRewardRecordId: String? = null
 ) {
     val progress: Float
         get() = if (totalSeconds > 0 && isRunning) {

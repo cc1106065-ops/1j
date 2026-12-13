@@ -992,7 +992,9 @@ private fun Style5WhiteFlipClock(
                     fontSize = 42.sp,
                     fontWeight = FontWeight.Bold,
                     color = titleColor,
-                    modifier = Modifier.elementTransform(config.title)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).elementTransform(config.title)
                 )
                 Text(
                     text = data.countdownText,
@@ -1009,6 +1011,8 @@ private fun Style5WhiteFlipClock(
                     fontSize = 25.sp,
                     fontWeight = FontWeight.Bold,
                     color = rangeColor,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
@@ -1669,7 +1673,9 @@ private fun Style9GiantDualCards(
                     fontSize = 42.sp,
                     fontWeight = FontWeight.Bold,
                     color = titleColor,
-                    modifier = Modifier.elementTransform(config.title)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).elementTransform(config.title)
                 )
                 Text(
                     text = data.countdownText,
@@ -1686,6 +1692,8 @@ private fun Style9GiantDualCards(
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = rangeColor,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.elementTransform(config.timeRange),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )

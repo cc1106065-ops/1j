@@ -14,6 +14,12 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.CalendarContract
+import java.util.TimeZone
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
+import android.content.ContentValues
+import android.content.ContentUris
+import android.Manifest
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +72,7 @@ class FocusTimerService : Service() {
         const val ACTION_PAUSE_MANUAL = "com.focusflow.PAUSE_MANUAL"
         const val ACTION_RESUME_MANUAL = "com.focusflow.RESUME_MANUAL"
         const val ACTION_RETURN_AUTO = "com.focusflow.RETURN_AUTO"
+        const val ACTION_CANCEL_REWARD_PLAN = "com.focusflow.CANCEL_REWARD_PLAN"
         const val ACTION_EXTEND_10_MIN = "com.focusflow.EXTEND_10_MIN"
         const val ACTION_START_POMODORO = "com.focusflow.START_POMODORO"
         const val ACTION_SKIP_POMODORO_BREAK = "com.focusflow.SKIP_POMODORO_BREAK"
@@ -79,6 +86,7 @@ class FocusTimerService : Service() {
         const val EXTRA_ROUNDS = "rounds"
         const val EXTRA_EXTEND_MIN = "extend_min"
         const val EXTRA_AUTO_FINISH = "auto_finish"
+        const val EXTRA_REWARD_RECORD_ID = "reward_record_id"
 
         private const val CHANNEL_ID = "focus_timer_channel"
         private const val NOTIF_ID = 1001
@@ -105,13 +113,18 @@ class FocusTimerService : Service() {
             }
         }
 
+        fun cancelRewardPlan(context: Context) {
+            sendAction(context, ACTION_CANCEL_REWARD_PLAN)
+        }
+
         fun startManualFocus(
             context: Context,
             title: String,
             seconds: Int,
             timeRange: String? = null,
             taskId: String? = null,
-            autoFinishNoOvertime: Boolean = false
+            autoFinishNoOvertime: Boolean = false,
+            rewardRecordId: String? = null
         ) {
             val safeSec = seconds.coerceAtLeast(1)
             val rangeStr = timeRange ?: run {
@@ -126,6 +139,7 @@ class FocusTimerService : Service() {
                 putExtra(EXTRA_RANGE, rangeStr)
                 putExtra(EXTRA_ID, taskId ?: "manual_${System.currentTimeMillis()}")
                 putExtra(EXTRA_AUTO_FINISH, autoFinishNoOvertime)
+                if (!rewardRecordId.isNullOrBlank()) putExtra(EXTRA_REWARD_RECORD_ID, rewardRecordId)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -198,6 +212,8 @@ class FocusTimerService : Service() {
     private val eventShiftMsMap: MutableMap<String, Long> = mutableMapOf()
     private var manualIsCalendarExtend: Boolean = false
     private var manualAutoFinishNoOvertime: Boolean = false
+    private var manualRewardRecordId: String? = null
+    private var manualCalendarEventId: Long = -1L
 
     // 手动临时专注 / 番茄循环状态
     private var manualMode: Boolean = false
@@ -237,6 +253,115 @@ class FocusTimerService : Service() {
         createChannel()
         loadTodayShifts()
         registerCalendarObservers()
+        restoreActiveRewardPlanIfAny()
+    }
+
+    private fun tryInsertCalendarEvent(title: String, startMs: Long, endMs: Long): Long {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            return -1L
+        }
+        return try {
+            var targetCalId = -1L
+            val proj = arrayOf(
+                CalendarContract.Calendars._ID,
+                CalendarContract.Calendars.IS_PRIMARY,
+                CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL
+            )
+            contentResolver.query(CalendarContract.Calendars.CONTENT_URI, proj, null, null, null)?.use { cur ->
+                while (cur.moveToNext()) {
+                    val id = cur.getLong(0)
+                    val isPrimary = cur.getInt(1) == 1
+                    val access = cur.getInt(2)
+                    if (access >= CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR) {
+                        if (targetCalId == -1L || isPrimary) {
+                            targetCalId = id
+                            if (isPrimary) break
+                        }
+                    }
+                }
+            }
+            if (targetCalId <= 0L) return -1L
+            val cv = ContentValues().apply {
+                put(CalendarContract.Events.CALENDAR_ID, targetCalId)
+                put(CalendarContract.Events.TITLE, title)
+                put(CalendarContract.Events.DESCRIPTION, "专注奖励自由时长兑换计划")
+                put(CalendarContract.Events.DTSTART, startMs)
+                put(CalendarContract.Events.DTEND, endMs)
+                put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+            }
+            val uri = contentResolver.insert(CalendarContract.Events.CONTENT_URI, cv)
+            uri?.lastPathSegment?.toLongOrNull() ?: -1L
+        } catch (_: Throwable) {
+            -1L
+        }
+    }
+
+    private fun tryDeleteCalendarEvent(eventId: Long) {
+        if (eventId <= 0L) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) return
+        try {
+            val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
+            contentResolver.delete(uri, null, null)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun saveActiveRewardPlan(
+        title: String,
+        range: String,
+        totalSec: Int,
+        endEpochMs: Long,
+        recordId: String,
+        calEventId: Long
+    ) {
+        getSharedPreferences("focus_flow_active_plan", MODE_PRIVATE).edit()
+            .putString("title", title)
+            .putString("range", range)
+            .putInt("total_sec", totalSec)
+            .putLong("end_epoch_ms", endEpochMs)
+            .putString("record_id", recordId)
+            .putLong("cal_event_id", calEventId)
+            .apply()
+    }
+
+    private fun clearActiveRewardPlan(deleteCalendarEvent: Boolean) {
+        val prefs = getSharedPreferences("focus_flow_active_plan", MODE_PRIVATE)
+        val savedCalId = prefs.getLong("cal_event_id", -1L)
+        val targetCalId = if (manualCalendarEventId > 0L) manualCalendarEventId else savedCalId
+        if (deleteCalendarEvent && targetCalId > 0L) {
+            tryDeleteCalendarEvent(targetCalId)
+        }
+        manualRewardRecordId = null
+        manualCalendarEventId = -1L
+        prefs.edit().clear().apply()
+    }
+
+    private fun restoreActiveRewardPlanIfAny() {
+        val prefs = getSharedPreferences("focus_flow_active_plan", MODE_PRIVATE)
+        val endMs = prefs.getLong("end_epoch_ms", 0L)
+        val recordId = prefs.getString("record_id", null)
+        if (endMs <= 0L || recordId.isNullOrBlank()) return
+        val now = System.currentTimeMillis()
+        val remainSec = ((endMs - now) / 1000L).toInt()
+        if (remainSec <= 0) {
+            prefs.edit().clear().apply()
+            return
+        }
+        manualMode = true
+        manualPaused = false
+        manualFinishedPrompted = false
+        manualIsCalendarExtend = false
+        manualAutoFinishNoOvertime = true
+        manualRewardRecordId = recordId
+        manualCalendarEventId = prefs.getLong("cal_event_id", -1L)
+        manualId = "reward_$recordId"
+        manualTitle = prefs.getString("title", "自由看书") ?: "自由看书"
+        manualRange = prefs.getString("range", "") ?: ""
+        manualTotalSec = prefs.getInt("total_sec", remainSec).coerceAtLeast(remainSec)
+        manualRemainSec = remainSec
+        manualOvertimeSec = 0
+        manualEndEpochMs = endMs
+        manualEndElapsed = SystemClock.elapsedRealtime() + remainSec * 1000L
     }
 
     private fun currentDayKey(): String {
@@ -421,7 +546,23 @@ class FocusTimerService : Service() {
                 manualTitle = intent.getStringExtra(EXTRA_TITLE) ?: "专注任务"
                 manualRange = intent.getStringExtra(EXTRA_RANGE) ?: ""
                 val sec = intent.getIntExtra(EXTRA_SECONDS, 60).coerceAtLeast(1)
+                val rewardRecId = intent.getStringExtra(EXTRA_REWARD_RECORD_ID)
+                clearActiveRewardPlan(deleteCalendarEvent = false)
                 setManualCountdownAligned(sec)
+                if (!rewardRecId.isNullOrBlank()) {
+                    manualRewardRecordId = rewardRecId
+                    val startMs = System.currentTimeMillis()
+                    val calId = tryInsertCalendarEvent(manualTitle, startMs, manualEndEpochMs)
+                    manualCalendarEventId = calId
+                    saveActiveRewardPlan(
+                        title = manualTitle,
+                        range = manualRange,
+                        totalSec = manualTotalSec,
+                        endEpochMs = manualEndEpochMs,
+                        recordId = rewardRecId,
+                        calEventId = calId
+                    )
+                }
                 startForeground(NOTIF_ID, buildNotification(manualTitle, "$manualRange · 剩余 ${formatSec(manualRemainSec)}"))
                 ensureEngineRunning()
             }
@@ -528,10 +669,25 @@ class FocusTimerService : Service() {
                     }
                 }
             }
-            ACTION_RETURN_AUTO -> {
+            ACTION_CANCEL_REWARD_PLAN -> {
                 TimerRepository.dismissFinishPrompt()
+                clearActiveRewardPlan(deleteCalendarEvent = true)
                 manualMode = false
                 manualIsCalendarExtend = false
+                manualAutoFinishNoOvertime = false
+                manualPaused = false
+                manualFinishedPrompted = false
+                pomodoroActive = false
+                pomodoroIsBreak = false
+                pomodoroRound = 0
+                forceReloadCalendar = true
+            }
+            ACTION_RETURN_AUTO -> {
+                TimerRepository.dismissFinishPrompt()
+                clearActiveRewardPlan(deleteCalendarEvent = false)
+                manualMode = false
+                manualIsCalendarExtend = false
+                manualAutoFinishNoOvertime = false
                 manualPaused = false
                 manualFinishedPrompted = false
                 pomodoroActive = false
@@ -713,6 +869,7 @@ class FocusTimerService : Service() {
                 if (manualRemainSec <= 0 && manualAutoFinishNoOvertime) {
                     VibrationHelper.triggerTaskEvent(applicationContext, isFinish = true)
                     TimerRepository.dismissFinishPrompt()
+                    clearActiveRewardPlan(deleteCalendarEvent = false)
                     manualMode = false
                     manualIsCalendarExtend = false
                     manualAutoFinishNoOvertime = false
@@ -780,7 +937,8 @@ class FocusTimerService : Service() {
                             secondsUntilUpcoming = 0,
                             queue = cachedQueue,
                             currentIndex = matchedIdx,
-                            targetEndEpochMs = manualEndEpochMs
+                            targetEndEpochMs = manualEndEpochMs,
+                            activeRewardRecordId = manualRewardRecordId
                         )
                     )
                     val status = if (manualPaused) "已暂停 · ${formatSec(manualRemainSec)}" else "剩余 ${formatSec(manualRemainSec)}"

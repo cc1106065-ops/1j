@@ -1100,6 +1100,10 @@ fun FocusFlowApp() {
     }
     val idleFingerState by idleFingerDetector.state.collectAsState()
 
+    val writeCalendarPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
     val idleFingerCamPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -1543,11 +1547,20 @@ fun FocusFlowApp() {
                         }
                         val remainTenths = (balanceTenths - needTenths).coerceAtLeast(0)
                         if (item.countdownMinutes > 0) {
+                            val planTitle = when {
+                                item.id.startsWith("free_") -> "自由看书"
+                                item.id == "youtube_40m" -> "刷油管"
+                                else -> item.title
+                            }
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+                                writeCalendarPermLauncher.launch(Manifest.permission.WRITE_CALENDAR)
+                            }
                             FocusTimerService.startManualFocus(
                                 context = context,
-                                title = item.title,
+                                title = planTitle,
                                 seconds = item.countdownMinutes * 60,
-                                autoFinishNoOvertime = true
+                                autoFinishNoOvertime = true,
+                                rewardRecordId = rec.id
                             )
                             selectedTab = 2
                             toastMessage = "已兑换「${item.title}」(-${formatTenths(needTenths)}币)，开始倒数 ${item.countdownMinutes} 分钟 · 剩 ${formatTenths(remainTenths)} 币"
@@ -1641,6 +1654,8 @@ fun FocusFlowApp() {
                     idleMicroCounts = nextMap
                     IdleMicroActionStore.saveTodayCounts(context, nextMap)
                     totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                    // 手动点击喝水等微行动卡片同样弹出 15 秒顶部一键撤回条，不弹 Toast 遮挡
+                    idleAutoUndo = IdleAutoCheckUndo(fingerCount = 0, item = item)
                     if (focusSettings.pokeFeedbackVibrate) {
                         VibrationHelper.vibrateCustom(
                             context = context,
@@ -1650,7 +1665,6 @@ fun FocusFlowApp() {
                             amplitudePercent = focusSettings.vibrateAmplitude
                         )
                     }
-                    toastMessage = "已完成「${item.title}」+0.1专注度 · 今日第 $nextCount 次"
                 },
                 onIdleMicroDecrement = { item ->
                     val cur = idleMicroCounts[item.id] ?: 0
@@ -1698,6 +1712,47 @@ fun FocusFlowApp() {
             )
         }
 
+        // 兑换自由时长/娱乐计划执行中：左上角常驻极简小按钮「撤销」（点一下立刻撤销计划+退还专注币+删日历+回喝水界面）
+        AnimatedVisibility(
+            visible = selectedTab == 2 && !showIdleMicroScreen && timerState.activeRewardRecordId != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .zIndex(45f)
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(start = 16.dp, top = 12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xCC181A20))
+                    .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(50))
+                    .clickable {
+                        val recId = timerState.activeRewardRecordId
+                        if (!recId.isNullOrBlank()) {
+                            val targetRec = rewardRedemptions.firstOrNull { it.id == recId }
+                            if (targetRec != null) {
+                                val updated = rewardRedemptions.filterNot { it.id == recId }
+                                rewardRedemptions = updated
+                                FocusRewardStore.saveRecords(context, updated)
+                            }
+                        }
+                        FocusTimerService.cancelRewardPlan(context)
+                        idleMicroDismissed = false
+                        toastMessage = "已撤销兑换计划并退还专注币"
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "撤销",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
         // 手势自动触发倒计时后的 15 秒防误触撤回悬浮条（切到倒计时页后仍可一键撤回）
         AnimatedVisibility(
             visible = !showIdleMicroScreen && idleAutoUndo != null && idleAutoUndoRemainSec > 0,
@@ -1722,7 +1777,7 @@ fun FocusFlowApp() {
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "手势[${pending.fingerCount}] 开始「${pending.item.title}」${pending.item.durationMinutes}分钟倒计时",
+                        text = if (pending.fingerCount > 0) "手势[${pending.fingerCount}] 开始「${pending.item.title}」${pending.item.durationMinutes}分钟倒计时" else "已打卡「${pending.item.title}」",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -2630,7 +2685,7 @@ fun FocusScreen(
         }
 
         // 手动专注 / 番茄干活状态：右上角提供清晰可控的「暂停/继续」与「结束番茄/恢复日历」按钮
-        if (timerState.isManualMode && !timerState.isPomodoroBreak && timerState.currentIndex !in queue.indices) {
+        if (dockVisible && timerState.isManualMode && !timerState.isPomodoroBreak && timerState.currentIndex !in queue.indices) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
