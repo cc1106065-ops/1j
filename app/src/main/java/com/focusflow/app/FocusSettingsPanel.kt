@@ -119,8 +119,8 @@ fun loadFocusSettings(context: Context): FocusSettings {
         pomodoroWorkMinutes = p.getInt("set_pomo_work_min", 45).coerceIn(5, 180),
         pomodoroBreakMinutes = p.getInt("set_pomo_break_min", 10).coerceIn(1, 60),
         pomodoroTotalRounds = p.getInt("set_pomo_rounds", 4).coerceIn(0, 20),
-        syncMqttEnabled = p.getBoolean("set_sync_mqtt_on", false),
-        syncPassphrase = p.getString("set_sync_pass", "") ?: "",
+        syncMqttEnabled = p.getBoolean("set_sync_mqtt_on_v2", true),
+        syncPassphrase = (p.getString("set_sync_pass", "") ?: "").ifBlank { CloudSyncManager.DEFAULT_SYNC_PASSPHRASE },
         syncMqttHost = (p.getString("set_sync_mqtt_host", "broker.emqx.io") ?: "broker.emqx.io").ifBlank { "broker.emqx.io" },
         syncMqttPort = p.getInt("set_sync_mqtt_port", 1883).coerceIn(1, 65535),
         syncSupabaseEnabled = p.getBoolean("set_sync_supa_on", false),
@@ -199,7 +199,7 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_pomo_work_min", s.pomodoroWorkMinutes)
         .putInt("set_pomo_break_min", s.pomodoroBreakMinutes)
         .putInt("set_pomo_rounds", s.pomodoroTotalRounds)
-        .putBoolean("set_sync_mqtt_on", s.syncMqttEnabled)
+        .putBoolean("set_sync_mqtt_on_v2", s.syncMqttEnabled)
         .putString("set_sync_pass", s.syncPassphrase)
         .putString("set_sync_mqtt_host", s.syncMqttHost)
         .putInt("set_sync_mqtt_port", s.syncMqttPort)

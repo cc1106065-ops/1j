@@ -47,6 +47,7 @@ data class CloudSyncUiState(
  *    - 手势设置仅当远端修改时间更新且开关打开时才覆盖
  */
 object CloudSyncManager {
+    const val DEFAULT_SYNC_PASSPHRASE = "ff_cc1106065_private_sync_2026"
     private const val PREF_SYNC_META = "focus_flow_sync_meta"
     private const val KEY_DEVICE_ID = "sync_device_id"
     private const val KEY_DELETED_REWARDS = "sync_deleted_reward_ids"
@@ -769,6 +770,27 @@ object CloudSyncManager {
 
                     backoffMs = 2000L
                     updateUi { it.copy(mqttStatus = "已连接（0.5~2秒实时同步）") }
+
+                    // 3.5 连接成功后 1.5 秒：若本机已有专注/喝水/余额数据，自动上云一次（绝不上传空数据），让 OPPO A3 升级后零操作直接备份到云端
+                    launch {
+                        delay(1500L)
+                        val dw = DeepWorkStore.loadAll(context)
+                        val mc = IdleMicroActionStore.exportAllJson(context)
+                        val rw = FocusRewardStore.loadRecords(context)
+                        if (computeDataWeight(dw, mc, rw) > 0) {
+                            val snap = buildLocalSnapshotJson(context, currentSettings).toString()
+                            val enc = encryptPayload(snap, currentSettings.syncPassphrase)
+                            val ok = publishMqttRetained(topic, enc.toByteArray(Charsets.UTF_8))
+                            if (ok) {
+                                updateUi {
+                                    it.copy(
+                                        lastSyncTime = nowTimeStr(),
+                                        lastSyncSummary = "已自动将本机数据备份到云端"
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     // 4. 启动 30 秒心跳保活
                     pingJob = launch {
