@@ -999,6 +999,24 @@ fun FocusFlowApp() {
             }
             return@rememberUpdatedState
         }
+        // 若当前在专注币/奖励台、记分板、日历、待办或设置/浮层页，轻戳一下刘海/正面边框直接返回离开前的主界面（喝水主界面 或 时间主界面）
+        if (dir == PokeDirection.CENTER && (showSettingsPanel || showEditPanel || schedulePeekOpen || selectedTab != 2)) {
+            showSettingsPanel = false
+            showEditPanel = false
+            schedulePeekOpen = false
+            selectedTab = 2
+            if (focusSettings.pokeFeedbackVibrate) {
+                VibrationHelper.vibrateCustom(
+                    context = context,
+                    durationMs = 45,
+                    gapMs = 30,
+                    count = 1,
+                    amplitudePercent = focusSettings.vibrateAmplitude
+                )
+            }
+            toastMessage = if (isIdleClockMode && !idleMicroDismissed) "已返回喝水主界面" else "已返回时间主界面"
+            return@rememberUpdatedState
+        }
         if (dir == PokeDirection.CENTER && selectedTab == 2 && isIdleClockMode) {
             idleMicroDismissed = !idleMicroDismissed
             if (focusSettings.pokeFeedbackVibrate) {
