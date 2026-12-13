@@ -1017,6 +1017,18 @@ fun FocusFlowApp() {
             toastMessage = if (isIdleClockMode && !idleMicroDismissed) "已返回喝水主界面" else "已返回时间主界面"
             return@rememberUpdatedState
         }
+        // 在专注奖励兑换台（selectedTab == 4）：使用用户自由配置的奖励台专属 往上戳 / 往下戳 动作（支持全部 15+ 项任选）
+        if (selectedTab == 4 && !showSettingsPanel && !showEditPanel && (dir == PokeDirection.UP || dir == PokeDirection.DOWN)) {
+            val actionIdx = if (dir == PokeDirection.UP) {
+                focusSettings.rewardPokeUpActionIndex
+            } else {
+                focusSettings.rewardPokeDownActionIndex
+            }
+            val action = TouchAction.entries[actionIdx.coerceIn(0, TouchAction.entries.lastIndex)]
+            val prefix = if (dir == PokeDirection.UP) "奖励台 ↑ 往上戳" else "奖励台 ↓ 往下戳"
+            executeTouchAction(action, prefix)
+            return@rememberUpdatedState
+        }
         if (dir == PokeDirection.CENTER && selectedTab == 2 && isIdleClockMode) {
             idleMicroDismissed = !idleMicroDismissed
             if (focusSettings.pokeFeedbackVibrate) {
@@ -2045,6 +2057,29 @@ fun FocusFlowApp() {
                 ChevronIcon(pointUp = true)
             }
         }
+
+        // 全局右上角：支架轻碰红绿灯状态指示灯（所有界面常驻：时间/喝水/奖励台/记分板/日历/待办/设置均有）
+        if (focusSettings.showMotionStatusLight && motionState != StandMotionState.DISABLED) {
+            val lightColor = when (motionState) {
+                StandMotionState.ARMED -> Color(0xFF22C55E)
+                StandMotionState.SETTLING -> Color(0xFFF59E0B)
+                StandMotionState.COOLDOWN -> Color(0xFF8B5CF6)
+                StandMotionState.TOUCH_PAUSED -> Color(0xFFEF4444)
+                StandMotionState.DISABLED -> Color.Transparent
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .zIndex(90f)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(end = 14.dp, top = 12.dp)
+                    .size(11.dp)
+                    .shadow(4.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(lightColor)
+                    .border(1.5.dp, Color(0x88FFFFFF), CircleShape)
+            )
+        }
     }
 
     if (showNewTaskDialog) {
@@ -2852,27 +2887,7 @@ fun FocusScreen(
             }
         }
 
-        // 右上角：支架轻碰防抖状态指示灯（绿=就绪 / 黄=回稳 / 紫=冷却 / 红=触屏暂停）
-        if (showMotionStatusLight && motionState != StandMotionState.DISABLED) {
-            val lightColor = when (motionState) {
-                StandMotionState.ARMED -> Color(0xFF22C55E)
-                StandMotionState.SETTLING -> Color(0xFFF59E0B)
-                StandMotionState.COOLDOWN -> Color(0xFF8B5CF6)
-                StandMotionState.TOUCH_PAUSED -> Color(0xFFEF4444)
-                StandMotionState.DISABLED -> Color.Transparent
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.displayCutout)
-                    .padding(end = 14.dp, top = 12.dp)
-                    .size(11.dp)
-                    .shadow(4.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(lightColor)
-                    .border(1.5.dp, Color(0x88FFFFFF), CircleShape)
-            )
-        }
+
     }
 }
 

@@ -57,6 +57,8 @@ fun loadFocusSettings(context: Context): FocusSettings {
         pokeUpActionIndex = p.getInt("set_poke_up_act", 10).coerceIn(0, TouchAction.entries.lastIndex),
         pokeDownActionIndex = p.getInt("set_poke_down_act", 11).coerceIn(0, TouchAction.entries.lastIndex),
         pokeCenterActionIndex = p.getInt("set_poke_center_act", 0).coerceIn(0, TouchAction.entries.lastIndex),
+        rewardPokeUpActionIndex = p.getInt("set_reward_poke_up_act", TouchAction.SHOW_TASKS_PEEK.ordinal).coerceIn(0, TouchAction.entries.lastIndex),
+        rewardPokeDownActionIndex = p.getInt("set_reward_poke_down_act", TouchAction.SHOW_SCHEDULE_20S.ordinal).coerceIn(0, TouchAction.entries.lastIndex),
         pokeFeedbackBeep = p.getBoolean("set_poke_fb_beep", true),
         pokeFeedbackVibrate = p.getBoolean("set_poke_fb_vib", true),
         autoBrightnessEnabled = p.getBoolean("set_auto_bright", true),
@@ -120,6 +122,8 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_poke_up_act", s.pokeUpActionIndex)
         .putInt("set_poke_down_act", s.pokeDownActionIndex)
         .putInt("set_poke_center_act", s.pokeCenterActionIndex)
+        .putInt("set_reward_poke_up_act", s.rewardPokeUpActionIndex)
+        .putInt("set_reward_poke_down_act", s.rewardPokeDownActionIndex)
         .putBoolean("set_poke_fb_beep", s.pokeFeedbackBeep)
         .putBoolean("set_poke_fb_vib", s.pokeFeedbackVibrate)
         .putBoolean("set_auto_bright", s.autoBrightnessEnabled)
@@ -860,30 +864,33 @@ private fun MotionAndVoiceSection(
         }
     }
 
-    var editingDir by remember { mutableStateOf(PokeDirection.UP) }
+    // 0=主界面往上戳, 1=主界面戳正面, 2=主界面往下戳, 3=奖励兑换台往上戳, 4=奖励兑换台往下戳
+    var editingSlot by remember { mutableIntStateOf(0) }
     val upTitle = TouchAction.entries[settings.pokeUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
     val centerTitle = TouchAction.entries[settings.pokeCenterActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
     val downTitle = TouchAction.entries[settings.pokeDownActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+    val rewardUpTitle = TouchAction.entries[settings.rewardPokeUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+    val rewardDownTitle = TouchAction.entries[settings.rewardPokeDownActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
 
-    Text("选择轻碰位置并单独设置动作（15 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+    Text("选择轻碰位置并单独设置动作（${TouchAction.entries.size} 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         listOf(
-            PokeDirection.UP to "↑ 往上戳\n$upTitle",
-            PokeDirection.CENTER to "● 戳正面/边框\n$centerTitle",
-            PokeDirection.DOWN to "↓ 往下戳\n$downTitle"
-        ).forEach { (dir, label) ->
-            val active = editingDir == dir
+            0 to "↑ 往上戳\n$upTitle",
+            1 to "● 戳正面/边框\n$centerTitle",
+            2 to "↓ 往下戳\n$downTitle"
+        ).forEach { (slot, label) ->
+            val active = editingSlot == slot
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(if (active) PanelInk else PanelCard)
                     .border(1.dp, if (active) PanelInk else Color(0xFFDDDDDF), RoundedCornerShape(14.dp))
-                    .clickable { editingDir = dir }
+                    .clickable { editingSlot = slot }
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -898,10 +905,44 @@ private fun MotionAndVoiceSection(
         }
     }
 
-    val currentIdx = when (editingDir) {
-        PokeDirection.UP -> settings.pokeUpActionIndex
-        PokeDirection.CENTER -> settings.pokeCenterActionIndex
-        PokeDirection.DOWN -> settings.pokeDownActionIndex
+    Text("专注奖励兑换台专属轻戳动作（同样支持全部 ${TouchAction.entries.size} 项任选）", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PanelAccent)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf(
+            3 to "奖励台 ↑ 往上戳\n$rewardUpTitle",
+            4 to "奖励台 ↓ 往下戳\n$rewardDownTitle"
+        ).forEach { (slot, label) ->
+            val active = editingSlot == slot
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (active) PanelAccent else PanelCard)
+                    .border(1.dp, if (active) PanelAccent else Color(0xFFDDDDDF), RoundedCornerShape(14.dp))
+                    .clickable { editingSlot = slot }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (active) Color.White else PanelInk,
+                    maxLines = 2
+                )
+            }
+        }
+    }
+
+    val currentIdx = when (editingSlot) {
+        0 -> settings.pokeUpActionIndex
+        1 -> settings.pokeCenterActionIndex
+        2 -> settings.pokeDownActionIndex
+        3 -> settings.rewardPokeUpActionIndex
+        else -> settings.rewardPokeDownActionIndex
     }
 
     TouchAction.entries.forEachIndexed { idx, action ->
@@ -917,10 +958,12 @@ private fun MotionAndVoiceSection(
                     shape = RoundedCornerShape(14.dp)
                 )
                 .clickable {
-                    when (editingDir) {
-                        PokeDirection.UP -> onChange(settings.copy(pokeUpActionIndex = idx))
-                        PokeDirection.CENTER -> onChange(settings.copy(pokeCenterActionIndex = idx))
-                        PokeDirection.DOWN -> onChange(settings.copy(pokeDownActionIndex = idx))
+                    when (editingSlot) {
+                        0 -> onChange(settings.copy(pokeUpActionIndex = idx))
+                        1 -> onChange(settings.copy(pokeCenterActionIndex = idx))
+                        2 -> onChange(settings.copy(pokeDownActionIndex = idx))
+                        3 -> onChange(settings.copy(rewardPokeUpActionIndex = idx))
+                        else -> onChange(settings.copy(rewardPokeDownActionIndex = idx))
                     }
                 }
                 .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -933,7 +976,13 @@ private fun MotionAndVoiceSection(
             }
             if (selected) {
                 Text(
-                    text = when (editingDir) { PokeDirection.UP -> "↑ 已选"; PokeDirection.CENTER -> "● 已选"; PokeDirection.DOWN -> "↓ 已选" },
+                    text = when (editingSlot) {
+                        0 -> "↑ 已选"
+                        1 -> "● 已选"
+                        2 -> "↓ 已选"
+                        3 -> "奖励台↑ 已选"
+                        else -> "奖励台↓ 已选"
+                    },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = PanelAccent

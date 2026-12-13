@@ -326,36 +326,36 @@ val FocusDailyRewards: List<FocusRewardItem> = listOf(
     FocusRewardItem(
         id = "tv_episode",
         title = "看一集电视剧",
-        subtitle = "放松追剧 · 完整看 1 集，不带负罪感（不自动倒计时）",
-        cost = 1,
-        costTenths = 10,
+        subtitle = "放松追剧 · 0.5 专注币解锁（不自动倒计时）",
+        cost = 0,
+        costTenths = 5,
         countdownMinutes = 0,
         badgeColor = Color(0xFF3B82F6)
     ),
     FocusRewardItem(
         id = "youtube_40m",
         title = "刷 40 分钟油管 (YouTube)",
-        subtitle = "自由刷收藏视频 · 兑换后直接倒数 40 分钟",
-        cost = 1,
-        costTenths = 10,
+        subtitle = "自由刷收藏视频 · 0.4 专注币，兑换后直接倒数 40 分钟",
+        cost = 0,
+        costTenths = 4,
         countdownMinutes = 40,
         badgeColor = Color(0xFFEF4444)
     ),
     FocusRewardItem(
         id = "drink_bottle",
         title = "喝一瓶喜欢的饮料",
-        subtitle = "冰饮 / 奶茶 / 咖啡 · 2 枚专注币解锁",
-        cost = 2,
-        costTenths = 20,
+        subtitle = "冰饮 / 奶茶 / 咖啡 · 0.5 专注币解锁",
+        cost = 0,
+        costTenths = 5,
         countdownMinutes = 0,
         badgeColor = Color(0xFF06B6D4)
     ),
     FocusRewardItem(
         id = "tastien_burger",
         title = "吃一个塔斯汀汉堡",
-        subtitle = "香脆中国汉堡 · 4 枚专注币解锁",
-        cost = 4,
-        costTenths = 40,
+        subtitle = "香脆中国汉堡 · 3 专注币解锁",
+        cost = 3,
+        costTenths = 30,
         countdownMinutes = 0,
         badgeColor = Color(0xFFF59E0B)
     )
