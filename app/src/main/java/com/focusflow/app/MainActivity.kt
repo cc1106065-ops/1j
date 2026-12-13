@@ -1295,7 +1295,7 @@ fun FocusFlowApp() {
                 },
                 onExtendMinutes = { title, taskId, minutes ->
                     FocusTimerService.extendMinutes(context, title, taskId, minutes)
-                    toastMessage = "已延迟 +${minutes} 分钟继续专注"
+                    toastMessage = "已延迟 +${minutes} 分钟（连续后续任务自动顺延，不影响下午日程）"
                 },
                 onCompleteTaskFromBanner = { prompt ->
                     val matchedEv = calendarEvents.firstOrNull { it.id == prompt.taskId }

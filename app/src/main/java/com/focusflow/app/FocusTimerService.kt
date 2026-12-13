@@ -185,8 +185,15 @@ class FocusTimerService : Service() {
     private var engineJob: Job? = null
     private var calendarObserver: ContentObserver? = null
 
+    private var rawCachedEvents: List<CalendarTask> = emptyList()
+    private var lastShiftedEvents: List<CalendarTask> = emptyList()
     private var cachedQueue: List<QueuedTask> = emptyList()
     private var forceReloadCalendar: Boolean = true
+
+    // 当日「连续任务顺延」偏移表（仅顺延相邻 <= 5 分钟的连续日程，绝不影响下午等隔段日程；跨天自动清零）
+    private var shiftDateKey: String = ""
+    private val eventShiftMsMap: MutableMap<String, Long> = mutableMapOf()
+    private var manualIsCalendarExtend: Boolean = false
 
     // 手动临时专注 / 番茄循环状态
     private var manualMode: Boolean = false
@@ -224,7 +231,118 @@ class FocusTimerService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        loadTodayShifts()
         registerCalendarObservers()
+    }
+
+    private fun currentDayKey(): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    }
+
+    private fun loadTodayShifts() {
+        val today = currentDayKey()
+        val prefs = getSharedPreferences("focus_flow_schedule_shifts", MODE_PRIVATE)
+        val savedDay = prefs.getString("date_key", "") ?: ""
+        eventShiftMsMap.clear()
+        shiftDateKey = today
+        if (savedDay != today) {
+            prefs.edit().clear().putString("date_key", today).apply()
+            return
+        }
+        val raw = prefs.getString("shifts", "") ?: ""
+        if (raw.isNotBlank()) {
+            raw.split(";").forEach { entry ->
+                val idx = entry.lastIndexOf('=')
+                if (idx > 0) {
+                    val id = entry.substring(0, idx)
+                    val ms = entry.substring(idx + 1).toLongOrNull() ?: 0L
+                    if (id.isNotBlank() && ms > 0L) {
+                        eventShiftMsMap[id] = ms
+                    }
+                }
+            }
+        }
+    }
+
+    private fun saveTodayShifts() {
+        val today = currentDayKey()
+        if (shiftDateKey != today) {
+            shiftDateKey = today
+            eventShiftMsMap.clear()
+        }
+        val serialized = eventShiftMsMap.entries
+            .filter { it.value > 0L }
+            .joinToString(";") { "${it.key}=${it.value}" }
+        getSharedPreferences("focus_flow_schedule_shifts", MODE_PRIVATE)
+            .edit()
+            .putString("date_key", today)
+            .putString("shifts", serialized)
+            .apply()
+    }
+
+    private fun applyTodayShifts(rawEvents: List<CalendarTask>): List<CalendarTask> {
+        val today = currentDayKey()
+        if (shiftDateKey != today) {
+            shiftDateKey = today
+            eventShiftMsMap.clear()
+            saveTodayShifts()
+        }
+        if (eventShiftMsMap.isEmpty()) return rawEvents
+        return rawEvents.map { ev ->
+            val shiftMs = eventShiftMsMap[ev.id] ?: 0L
+            if (shiftMs > 0L) {
+                ev.copy(
+                    startMillis = ev.startMillis + shiftMs,
+                    endMillis = ev.endMillis + shiftMs
+                )
+            } else {
+                ev
+            }
+        }.sortedBy { it.startMillis }
+    }
+
+    /**
+     * 延迟当前任务时，仅把紧接着的「连续任务」（相邻空档 <= 5 分钟）依次顺延 extendMin 分钟；
+     * 一旦遇到超过 5 分钟的空档（例如上午结束到下午开始），立即停止顺延，完全不影响下午等后续独立时段日程。
+     */
+    private fun rippleShiftContiguousTasks(sourceTaskId: String?, extendMin: Int, nowMs: Long): Int {
+        val today = currentDayKey()
+        if (shiftDateKey != today) {
+            shiftDateKey = today
+            eventShiftMsMap.clear()
+        }
+        val extendMs = extendMin * 60_000L
+        val contiguousGapMs = 5 * 60_000L
+        val currentList = lastShiftedEvents.sortedBy { it.startMillis }
+        if (currentList.isEmpty()) return 0
+
+        val sourceEv = if (!sourceTaskId.isNullOrBlank()) currentList.firstOrNull { it.id == sourceTaskId } else null
+        var chainEndMs = if (sourceEv != null) maxOf(sourceEv.endMillis, nowMs) else nowMs
+        var shiftedCount = 0
+
+        for (ev in currentList) {
+            if (ev.id == sourceTaskId) continue
+            if (ev.endMillis <= nowMs) continue
+            // 仅顺延衔接在当前连续块内（间隔 <= 5 分钟）的后续任务
+            if (ev.startMillis <= chainEndMs + contiguousGapMs) {
+                val prevShift = eventShiftMsMap[ev.id] ?: 0L
+                eventShiftMsMap[ev.id] = prevShift + extendMs
+                chainEndMs = maxOf(chainEndMs, ev.endMillis)
+                shiftedCount++
+            } else {
+                // 遇到非连续大空档（如午休/下午日程），立即终止顺延
+                break
+            }
+        }
+
+        if (shiftedCount > 0) {
+            saveTodayShifts()
+            val updated = applyTodayShifts(rawCachedEvents)
+            lastShiftedEvents = updated
+            TimerRepository.updateEvents(updated)
+            cachedQueue = CalendarHelper.toQueuedTasks(updated)
+        }
+        return shiftedCount
     }
 
     private fun registerCalendarObservers() {
@@ -349,11 +467,13 @@ class FocusTimerService : Service() {
                     pomodoroIsBreak = false
                     manualPaused = false
                     manualFinishedPrompted = false
+                    manualIsCalendarExtend = false
                     manualId = reqId ?: "pomo_ext_${nowMs}_r$pomodoroRound"
                     manualTitle = pomodoroBaseTitle
                     manualRange = "第 $pomodoroRound 轮 · 延迟 ${extendMin} 分钟"
                     setManualCountdownAligned(extendSec)
                 } else if (manualMode) {
+                    rippleShiftContiguousTasks(reqId ?: manualId, extendMin, nowMs)
                     if (manualRemainSec <= 0) {
                         manualPaused = false
                         manualFinishedPrompted = false
@@ -367,10 +487,12 @@ class FocusTimerService : Service() {
                         manualFinishedPrompted = false
                     }
                 } else {
+                    rippleShiftContiguousTasks(reqId, extendMin, nowMs)
                     pomodoroActive = false
                     pomodoroIsBreak = false
                     pomodoroRound = 0
                     manualMode = true
+                    manualIsCalendarExtend = true
                     manualPaused = false
                     manualFinishedPrompted = false
                     manualId = reqId ?: "extend_$nowMs"
@@ -403,6 +525,7 @@ class FocusTimerService : Service() {
             ACTION_RETURN_AUTO -> {
                 TimerRepository.dismissFinishPrompt()
                 manualMode = false
+                manualIsCalendarExtend = false
                 manualPaused = false
                 manualFinishedPrompted = false
                 pomodoroActive = false
@@ -430,8 +553,11 @@ class FocusTimerService : Service() {
                         val freshEvents = withContext(Dispatchers.IO) {
                             CalendarHelper.loadTodayEvents(applicationContext)
                         }
-                        TimerRepository.updateEvents(freshEvents)
-                        cachedQueue = CalendarHelper.toQueuedTasks(freshEvents)
+                        rawCachedEvents = freshEvents
+                        val shiftedEvents = applyTodayShifts(freshEvents)
+                        lastShiftedEvents = shiftedEvents
+                        TimerRepository.updateEvents(shiftedEvents)
+                        cachedQueue = CalendarHelper.toQueuedTasks(shiftedEvents)
                     }
 
                     // 每 45 秒主动请求一次系统谷歌日历同步（避免 10 秒高频触发 Google 5 分钟退避限流）
@@ -590,8 +716,9 @@ class FocusTimerService : Service() {
                     )
                 }
 
-                if (manualRemainSec <= 0 && !overtimeEnabled) {
+                if (manualRemainSec <= 0 && (manualIsCalendarExtend || !overtimeEnabled)) {
                     manualMode = false
+                    manualIsCalendarExtend = false
                     manualPaused = false
                     manualFinishedPrompted = false
                 } else if (manualRemainSec <= 0 && overtimeEnabled) {
