@@ -1302,9 +1302,7 @@ private fun IdleLayoutAppleTiles(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 左侧超大饱满时钟区（超大 12:28 巨字 + 醒目大号彩色秒数与秒进度条 + 放大日期，彻底填满左半屏）
-        val secInt = clockS.toIntOrNull()?.coerceIn(0, 59) ?: 0
-        val secProgress = ((secInt + 1) / 60f).coerceIn(0.02f, 1f)
+        // 左侧极简纯时钟区：顶部放大日期 + 居中单行大号 时:分:秒（右下角已有今日收益卡，左侧不再重复）
         Column(
             modifier = Modifier.weight(if (isLandscape) 0.39f else 0.42f).fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
@@ -1318,63 +1316,31 @@ private fun IdleLayoutAppleTiles(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Column(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalAlignment = Alignment.Bottom
             ) {
                 Text(
                     text = "$clockH:$clockM",
                     color = theme.clockMainColor,
-                    fontSize = if (isLandscape) 94.sp else 64.sp,
-                    lineHeight = if (isLandscape) 94.sp else 64.sp,
+                    fontSize = if (isLandscape) 70.sp else 46.sp,
+                    lineHeight = if (isLandscape) 72.sp else 48.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = (-3).sp,
+                    letterSpacing = (-2.5).sp,
                     maxLines = 1,
                     softWrap = false
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = ":$clockS",
-                        color = theme.clockSecColor,
-                        fontSize = if (isLandscape) 46.sp else 32.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-1).sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(7.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(theme.progressTrackColor)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(secProgress)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Brush.horizontalGradient(theme.progressGradColors))
-                            )
-                        }
-                        Text(
-                            text = "今日 +$todayFocusBonusStr 专注币",
-                            color = theme.statSubColor,
-                            fontSize = if (isLandscape) 13.sp else 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                Text(
+                    text = ":$clockS",
+                    color = theme.clockSecColor,
+                    fontSize = if (isLandscape) 48.sp else 32.sp,
+                    lineHeight = if (isLandscape) 50.sp else 34.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-1.5).sp,
+                    modifier = Modifier.padding(bottom = if (isLandscape) 6.dp else 3.dp, start = 2.dp),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
             IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
                 val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
