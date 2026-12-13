@@ -1047,12 +1047,14 @@ fun FocusFlowApp() {
             PokeDirection.UP -> focusSettings.pokeUpActionIndex
             PokeDirection.DOWN -> focusSettings.pokeDownActionIndex
             PokeDirection.CENTER -> focusSettings.pokeCenterActionIndex
+            PokeDirection.DOUBLE_UP -> focusSettings.pokeDoubleUpActionIndex
         }
         val action = TouchAction.entries[actionIdx.coerceIn(0, TouchAction.entries.lastIndex)]
         val prefix = when (dir) {
             PokeDirection.UP -> "↑ 往上戳"
             PokeDirection.DOWN -> "↓ 往下戳"
             PokeDirection.CENTER -> "● 戳正面/边框"
+            PokeDirection.DOUBLE_UP -> "↑↑ 往上连戳两下"
         }
         executeTouchAction(action, prefix)
     }
@@ -1205,14 +1207,47 @@ fun FocusFlowApp() {
     }
     val motionState by motionDetector.state.collectAsState()
 
-    LaunchedEffect(focusSettings.motionEnabled, focusSettings.motionSensitivity) {
-        motionDetector.updateConfig(focusSettings.motionEnabled, focusSettings.motionSensitivity)
+    val onProxWaveTriggeredState = rememberUpdatedState<() -> Unit> {
+        val action = TouchAction.entries[focusSettings.proximityWaveActionIndex.coerceIn(0, TouchAction.entries.lastIndex)]
+        if (focusSettings.pokeFeedbackVibrate) {
+            VibrationHelper.vibrateCustom(context, 40, 25, 1, focusSettings.vibrateAmplitude)
+        }
+        executeTouchAction(action, "✋ 刘海虚晃")
     }
-    DisposableEffect(context, motionDetector, Pair(airWaveDetector, idleFingerDetector)) {
+    val proximityWaveDetector = remember {
+        ProximityWaveDetector(context) {
+            onProxWaveTriggeredState.value.invoke()
+        }
+    }
+
+    val onDeskDoubleTapTriggeredState = rememberUpdatedState<() -> Unit> {
+        val action = TouchAction.entries[focusSettings.deskDoubleTapActionIndex.coerceIn(0, TouchAction.entries.lastIndex)]
+        if (focusSettings.pokeFeedbackVibrate) {
+            VibrationHelper.vibrateCustom(context, 45, 30, 1, focusSettings.vibrateAmplitude)
+        }
+        executeTouchAction(action, "✊ 轻敲桌面两下")
+    }
+    val deskDoubleTapDetector = remember {
+        DeskDoubleTapDetector(context) {
+            onDeskDoubleTapTriggeredState.value.invoke()
+        }
+    }
+
+    LaunchedEffect(focusSettings.motionEnabled, focusSettings.motionSensitivity, focusSettings.pokeDoubleUpEnabled) {
+        motionDetector.updateConfig(focusSettings.motionEnabled, focusSettings.motionSensitivity, focusSettings.pokeDoubleUpEnabled)
+    }
+    LaunchedEffect(focusSettings.proximityWaveEnabled) {
+        proximityWaveDetector.setEnabled(focusSettings.proximityWaveEnabled)
+    }
+    LaunchedEffect(focusSettings.deskDoubleTapEnabled, focusSettings.deskDoubleTapSensitivity) {
+        deskDoubleTapDetector.updateConfig(focusSettings.deskDoubleTapEnabled, focusSettings.deskDoubleTapSensitivity)
+    }
+    DisposableEffect(context, motionDetector, Triple(airWaveDetector, idleFingerDetector, Pair(proximityWaveDetector, deskDoubleTapDetector))) {
         val act = context as? MainActivity
         act?.onTouchActivityState = { touching ->
             motionDetector.onScreenTouchActive(touching)
             airWaveDetector.setTouchPaused(touching)
+            deskDoubleTapDetector.setScreenTouching(touching)
         }
         act?.onTouchMoveHeartbeat = {
             motionDetector.onScreenTouchMove()
@@ -1229,6 +1264,8 @@ fun FocusFlowApp() {
             motionDetector.stopListening()
             airWaveDetector.release()
             idleFingerDetector.release()
+            proximityWaveDetector.release()
+            deskDoubleTapDetector.release()
         }
     }
 

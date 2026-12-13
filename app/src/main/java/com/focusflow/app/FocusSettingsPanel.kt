@@ -59,6 +59,13 @@ fun loadFocusSettings(context: Context): FocusSettings {
         pokeCenterActionIndex = p.getInt("set_poke_center_act", 0).coerceIn(0, TouchAction.entries.lastIndex),
         rewardPokeUpActionIndex = p.getInt("set_reward_poke_up_act", TouchAction.SHOW_TASKS_PEEK.ordinal).coerceIn(0, TouchAction.entries.lastIndex),
         rewardPokeDownActionIndex = p.getInt("set_reward_poke_down_act", TouchAction.SHOW_SCHEDULE_20S.ordinal).coerceIn(0, TouchAction.entries.lastIndex),
+        proximityWaveEnabled = p.getBoolean("set_prox_wave_on", true),
+        proximityWaveActionIndex = p.getInt("set_prox_wave_act", TouchAction.SHOW_SCHEDULE_20S.ordinal).coerceIn(0, TouchAction.entries.lastIndex),
+        deskDoubleTapEnabled = p.getBoolean("set_desk_dtap_on", true),
+        deskDoubleTapSensitivity = p.getInt("set_desk_dtap_sens", 1).coerceIn(0, 3),
+        deskDoubleTapActionIndex = p.getInt("set_desk_dtap_act", TouchAction.SHOW_SCHEDULE_20S.ordinal).coerceIn(0, TouchAction.entries.lastIndex),
+        pokeDoubleUpEnabled = p.getBoolean("set_poke_dbl_up_on", true),
+        pokeDoubleUpActionIndex = p.getInt("set_poke_dbl_up_act", TouchAction.SHOW_TASKS_PEEK.ordinal).coerceIn(0, TouchAction.entries.lastIndex),
         pokeFeedbackBeep = p.getBoolean("set_poke_fb_beep", true),
         pokeFeedbackVibrate = p.getBoolean("set_poke_fb_vib", true),
         autoBrightnessEnabled = p.getBoolean("set_auto_bright", true),
@@ -124,6 +131,13 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_poke_center_act", s.pokeCenterActionIndex)
         .putInt("set_reward_poke_up_act", s.rewardPokeUpActionIndex)
         .putInt("set_reward_poke_down_act", s.rewardPokeDownActionIndex)
+        .putBoolean("set_prox_wave_on", s.proximityWaveEnabled)
+        .putInt("set_prox_wave_act", s.proximityWaveActionIndex)
+        .putBoolean("set_desk_dtap_on", s.deskDoubleTapEnabled)
+        .putInt("set_desk_dtap_sens", s.deskDoubleTapSensitivity)
+        .putInt("set_desk_dtap_act", s.deskDoubleTapActionIndex)
+        .putBoolean("set_poke_dbl_up_on", s.pokeDoubleUpEnabled)
+        .putInt("set_poke_dbl_up_act", s.pokeDoubleUpActionIndex)
         .putBoolean("set_poke_fb_beep", s.pokeFeedbackBeep)
         .putBoolean("set_poke_fb_vib", s.pokeFeedbackVibrate)
         .putBoolean("set_auto_bright", s.autoBrightnessEnabled)
@@ -864,13 +878,68 @@ private fun MotionAndVoiceSection(
         }
     }
 
-    // 0=主界面往上戳, 1=主界面戳正面, 2=主界面往下戳, 3=奖励兑换台往上戳, 4=奖励兑换台往下戳
+    // 新增三大盲操快捷手势独立开关 + 轻敲桌面两下 4 档灵敏度
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelCard)
+            .border(1.dp, Color(0xFFE6E6EC), RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("进阶盲操手势（均可在下方 15+ 项列表自由选功能）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelAccent)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("↑↑ 往上连戳两下（防支架回弹）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("往下和戳刘海保持单戳零延迟；默认打开任务表", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(checked = settings.pokeDoubleUpEnabled, onCheckedChange = { onChange(settings.copy(pokeDoubleUpEnabled = it)) })
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("✋ 刘海前手掌虚晃一下（红外零耗电）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("手掌在刘海前掠过遮挡约 0.1~1 秒触发；默认打开日程表", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(checked = settings.proximityWaveEnabled, onCheckedChange = { onChange(settings.copy(proximityWaveEnabled = it)) })
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("✊ 指节轻敲桌面两下（桌面共振双击）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("在桌边清脆“咚咚”连敲两下触发，支持 4 档灵敏度", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(checked = settings.deskDoubleTapEnabled, onCheckedChange = { onChange(settings.copy(deskDoubleTapEnabled = it)) })
+        }
+        if (settings.deskDoubleTapEnabled) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("低·防误触", "中·推荐", "高·轻敲", "极高·极轻").forEachIndexed { lvl, lbl ->
+                    val sel = settings.deskDoubleTapSensitivity == lvl
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) PanelAccent else Color(0xFFF3F3F7))
+                            .clickable { onChange(settings.copy(deskDoubleTapSensitivity = lvl)) }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(lbl, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else PanelInk, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+
+    // 0=主界面往上戳, 1=主界面戳正面, 2=主界面往下戳, 3=奖励台往上戳, 4=奖励台往下戳, 5=往上连戳两下, 6=刘海虚晃一下, 7=轻敲桌面两下
     var editingSlot by remember { mutableIntStateOf(0) }
     val upTitle = TouchAction.entries[settings.pokeUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
     val centerTitle = TouchAction.entries[settings.pokeCenterActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
     val downTitle = TouchAction.entries[settings.pokeDownActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
     val rewardUpTitle = TouchAction.entries[settings.rewardPokeUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
     val rewardDownTitle = TouchAction.entries[settings.rewardPokeDownActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+    val dblUpTitle = TouchAction.entries[settings.pokeDoubleUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+    val proxTitle = TouchAction.entries[settings.proximityWaveActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
+    val deskTapTitle = TouchAction.entries[settings.deskDoubleTapActionIndex.coerceIn(0, TouchAction.entries.lastIndex)].title
 
     Text("选择轻碰位置并单独设置动作（${TouchAction.entries.size} 种任选）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
 
@@ -937,12 +1006,46 @@ private fun MotionAndVoiceSection(
         }
     }
 
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        listOf(
+            5 to "↑↑ 往上连戳两下\n$dblUpTitle",
+            6 to "✋ 刘海虚晃一下\n$proxTitle",
+            7 to "✊ 轻敲桌面两下\n$deskTapTitle"
+        ).forEach { (slot, label) ->
+            val active = editingSlot == slot
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (active) Color(0xFF0F766E) else PanelCard)
+                    .border(1.dp, if (active) Color(0xFF0F766E) else Color(0xFFDDDDDF), RoundedCornerShape(14.dp))
+                    .clickable { editingSlot = slot }
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (active) Color.White else PanelInk,
+                    maxLines = 2
+                )
+            }
+        }
+    }
+
     val currentIdx = when (editingSlot) {
         0 -> settings.pokeUpActionIndex
         1 -> settings.pokeCenterActionIndex
         2 -> settings.pokeDownActionIndex
         3 -> settings.rewardPokeUpActionIndex
-        else -> settings.rewardPokeDownActionIndex
+        4 -> settings.rewardPokeDownActionIndex
+        5 -> settings.pokeDoubleUpActionIndex
+        6 -> settings.proximityWaveActionIndex
+        else -> settings.deskDoubleTapActionIndex
     }
 
     TouchAction.entries.forEachIndexed { idx, action ->
@@ -963,7 +1066,10 @@ private fun MotionAndVoiceSection(
                         1 -> onChange(settings.copy(pokeCenterActionIndex = idx))
                         2 -> onChange(settings.copy(pokeDownActionIndex = idx))
                         3 -> onChange(settings.copy(rewardPokeUpActionIndex = idx))
-                        else -> onChange(settings.copy(rewardPokeDownActionIndex = idx))
+                        4 -> onChange(settings.copy(rewardPokeDownActionIndex = idx))
+                        5 -> onChange(settings.copy(pokeDoubleUpActionIndex = idx))
+                        6 -> onChange(settings.copy(proximityWaveActionIndex = idx))
+                        else -> onChange(settings.copy(deskDoubleTapActionIndex = idx))
                     }
                 }
                 .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -981,7 +1087,10 @@ private fun MotionAndVoiceSection(
                         1 -> "● 已选"
                         2 -> "↓ 已选"
                         3 -> "奖励台↑ 已选"
-                        else -> "奖励台↓ 已选"
+                        4 -> "奖励台↓ 已选"
+                        5 -> "↑↑连戳 已选"
+                        6 -> "✋虚晃 已选"
+                        else -> "✊敲桌 已选"
                     },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,

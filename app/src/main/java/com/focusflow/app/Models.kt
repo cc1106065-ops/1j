@@ -81,7 +81,14 @@ data class FocusSettings(
     val pokeDownActionIndex: Int = 11, // 默认从上往下戳：查看今日全部日程
     val pokeCenterActionIndex: Int = 0,
     val rewardPokeUpActionIndex: Int = TouchAction.SHOW_TASKS_PEEK.ordinal,
-    val rewardPokeDownActionIndex: Int = TouchAction.SHOW_SCHEDULE_20S.ordinal, // 默认戳屏幕中间/灵动岛：开关当前专注声音
+    val rewardPokeDownActionIndex: Int = TouchAction.SHOW_SCHEDULE_20S.ordinal,
+    val proximityWaveEnabled: Boolean = true, // 刘海红外距离传感器：手掌虚晃一下
+    val proximityWaveActionIndex: Int = TouchAction.SHOW_SCHEDULE_20S.ordinal, // 默认打开今日日程表
+    val deskDoubleTapEnabled: Boolean = true, // 指节轻敲桌面两下（桌面共振双击）
+    val deskDoubleTapSensitivity: Int = 1, // 4档灵敏度：0=低, 1=中, 2=高, 3=极高
+    val deskDoubleTapActionIndex: Int = TouchAction.SHOW_SCHEDULE_20S.ordinal, // 默认打开今日日程表
+    val pokeDoubleUpEnabled: Boolean = true, // 向上连戳两下（防支架回弹双击）
+    val pokeDoubleUpActionIndex: Int = TouchAction.SHOW_TASKS_PEEK.ordinal, // 默认打开今日任务表 // 默认戳屏幕中间/灵动岛：开关当前专注声音
     val pokeFeedbackBeep: Boolean = true, // 轻碰触发时发出一声滴滴声
     val pokeFeedbackVibrate: Boolean = true, // 轻碰触发时短促震动一下
     val schedulePeekDurationSec: Int = 20, // 0=不自动关闭, 10/20/30/40/60/300/600

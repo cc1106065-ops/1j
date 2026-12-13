@@ -5,6 +5,8 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,7 +17,8 @@ import kotlin.math.sqrt
 enum class PokeDirection(val label: String) {
     UP("从下往上戳"),
     DOWN("从上往下戳"),
-    CENTER("戳正面 / 边框")
+    CENTER("戳正面 / 边框"),
+    DOUBLE_UP("向上连戳两下")
 }
 
 enum class StandMotionState(val label: String) {
@@ -74,6 +77,12 @@ class StandMotionDetector(
     private var lastTouchActivityMs = 0L
 
     private var sensitivity = 1 // 0=低, 1=中, 2=高
+    @Volatile
+    private var doubleUpEnabled = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingFirstUpMs = 0L
+    private var pendingFirstUpPeak = 0f
+    private var pendingSingleUpRunnable: Runnable? = null
 
     private var internalState = StandMotionState.DISABLED
     private var stillSinceMs = 0L
@@ -103,8 +112,12 @@ class StandMotionDetector(
         private const val TOUCH_STUCK_TIMEOUT_MS = 2500L
     }
 
-    fun updateConfig(isEnabled: Boolean, sensitivityLevel: Int) {
+    fun updateConfig(isEnabled: Boolean, sensitivityLevel: Int, isDoubleUpEnabled: Boolean = false) {
         sensitivity = sensitivityLevel.coerceIn(0, 2)
+        doubleUpEnabled = isDoubleUpEnabled
+        if (!doubleUpEnabled) {
+            clearPendingDoubleUp()
+        }
         if (isEnabled == enabled) return
         enabled = isEnabled
         if (enabled) {
@@ -160,8 +173,16 @@ class StandMotionDetector(
         }
     }
 
+    private fun clearPendingDoubleUp() {
+        pendingSingleUpRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSingleUpRunnable = null
+        pendingFirstUpMs = 0L
+        pendingFirstUpPeak = 0f
+    }
+
     fun stopListening() {
         enabled = false
+        clearPendingDoubleUp()
         try {
             sensorManager?.unregisterListener(this)
         } catch (_: Exception) {
@@ -283,6 +304,23 @@ class StandMotionDetector(
             else -> 1.65f // 低灵敏（防误触）
         }
 
+        // 防回弹「向上连戳两下」二次捕获窗：
+        // 跳过 220ms 支架弹性回弹死区；在 220~680ms 黄金节奏窗内，若捕捉到能量重新冲高的同向 UP 主脉冲，立刻判定为双击！
+        if (doubleUpEnabled && pendingFirstUpMs > 0L) {
+            val dt = now - pendingFirstUpMs
+            if (dt > 700L) {
+                clearPendingDoubleUp()
+            } else if (dt >= 220L && aUp >= maxOf(verticalTrigger * 0.95f, pendingFirstUpPeak * 0.55f) && abs(aUp) >= abs(aFront) * 0.85f) {
+                clearPendingDoubleUp()
+                cooldownUntilMs = now + COOLDOWN_MS
+                stillSinceMs = 0L
+                accelMotionEma = 1.6f
+                setState(StandMotionState.COOLDOWN)
+                onTriggered(PokeDirection.DOUBLE_UP)
+                return
+            }
+        }
+
         when (internalState) {
             StandMotionState.TOUCH_PAUSED,
             StandMotionState.COOLDOWN -> {
@@ -320,11 +358,31 @@ class StandMotionDetector(
                     onTriggered(PokeDirection.CENTER)
                 } else if (isVerticalPoke) {
                     val dir = if (aUp > 0f) PokeDirection.UP else PokeDirection.DOWN
-                    cooldownUntilMs = now + COOLDOWN_MS
-                    stillSinceMs = 0L
-                    accelMotionEma = 1.5f
-                    setState(StandMotionState.COOLDOWN)
-                    onTriggered(dir)
+                    if (dir == PokeDirection.UP && doubleUpEnabled) {
+                        clearPendingDoubleUp()
+                        pendingFirstUpMs = now
+                        pendingFirstUpPeak = aUp
+                        cooldownUntilMs = now + COOLDOWN_MS
+                        stillSinceMs = 0L
+                        accelMotionEma = 1.5f
+                        setState(StandMotionState.COOLDOWN)
+                        val r = Runnable {
+                            if (pendingFirstUpMs > 0L) {
+                                pendingFirstUpMs = 0L
+                                pendingFirstUpPeak = 0f
+                                pendingSingleUpRunnable = null
+                                onTriggered(PokeDirection.UP)
+                            }
+                        }
+                        pendingSingleUpRunnable = r
+                        mainHandler.postDelayed(r, 480L)
+                    } else {
+                        cooldownUntilMs = now + COOLDOWN_MS
+                        stillSinceMs = 0L
+                        accelMotionEma = 1.5f
+                        setState(StandMotionState.COOLDOWN)
+                        onTriggered(dir)
+                    }
                 }
             }
             StandMotionState.DISABLED -> Unit
