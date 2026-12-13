@@ -1615,12 +1615,23 @@ fun FocusFlowApp() {
                         val remainTenths = (balanceTenths - needTenths).coerceAtLeast(0)
                         if (item.countdownMinutes > 0) {
                             val planTitle = when {
+                                item.planTitle.isNotBlank() -> item.planTitle
                                 item.id.startsWith("free_") -> "自由看书"
                                 item.id == "youtube_40m" -> "刷油管"
                                 else -> item.title
                             }
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
                                 writeCalendarPermLauncher.launch(Manifest.permission.WRITE_CALENDAR)
+                            }
+                            if (item.id.startsWith("free_")) {
+                                val updatedBoard = DeepWorkStore.recordRedeemedRest(
+                                    records = deepWorkRecords,
+                                    recordId = rec.id,
+                                    title = item.title,
+                                    durationMinutes = item.countdownMinutes
+                                )
+                                deepWorkRecords = updatedBoard
+                                DeepWorkStore.saveAll(context, updatedBoard)
                             }
                             FocusTimerService.startManualFocus(
                                 context = context,
@@ -1640,6 +1651,11 @@ fun FocusFlowApp() {
                     val updated = rewardRedemptions.filterNot { it.id == rec.id }
                     rewardRedemptions = updated
                     FocusRewardStore.saveRecords(context, updated)
+                    val updatedBoard = DeepWorkStore.removeRedeemedRest(deepWorkRecords, rec.id)
+                    if (updatedBoard !== deepWorkRecords) {
+                        deepWorkRecords = updatedBoard
+                        DeepWorkStore.saveAll(context, updatedBoard)
+                    }
                     toastMessage = "已撤销「${rec.title}」，退回 +${formatTenths(rec.costTenths)} 专注币"
                 },
                 onGoScoreboard = { selectedTab = 3 }
@@ -1803,6 +1819,11 @@ fun FocusFlowApp() {
                                 val updated = rewardRedemptions.filterNot { it.id == recId }
                                 rewardRedemptions = updated
                                 FocusRewardStore.saveRecords(context, updated)
+                            }
+                            val updatedBoard = DeepWorkStore.removeRedeemedRest(deepWorkRecords, recId)
+                            if (updatedBoard !== deepWorkRecords) {
+                                deepWorkRecords = updatedBoard
+                                DeepWorkStore.saveAll(context, updatedBoard)
                             }
                         }
                         FocusTimerService.cancelRewardPlan(context)

@@ -33,13 +33,15 @@ data class DeepWorkLogEntry(
     val id: String,
     val title: String,
     val timeRange: String,
-    val isFitness: Boolean = false
+    val isFitness: Boolean = false,
+    val isRest: Boolean = false
 )
 
 data class DeepWorkDayRecord(
     val dateKey: String, // yyyy-MM-dd
     val completedHours: Set<Int> = emptySet(), // 8..22 黑色专注格（计入专注得分）
     val fitnessHours: Set<Int> = emptySet(),   // 8..22 红色健身格（不计入专注度）
+    val restHours: Set<Int> = emptySet(),      // 8..22 黄色兑换休息格（不计入专注度）
     val milestone: String = "",
     val completedEventIds: Set<String> = emptySet(),
     val completedLogs: List<DeepWorkLogEntry> = emptyList(),
@@ -119,6 +121,11 @@ object DeepWorkStore {
                 if (fhArr != null) {
                     for (i in 0 until fhArr.length()) fitHrs.add(fhArr.optInt(i))
                 }
+                val restHrs = mutableSetOf<Int>()
+                val rhArr = obj.optJSONArray("restHours")
+                if (rhArr != null) {
+                    for (i in 0 until rhArr.length()) restHrs.add(rhArr.optInt(i))
+                }
                 val evIds = mutableSetOf<String>()
                 val eArr = obj.optJSONArray("events")
                 if (eArr != null) {
@@ -133,8 +140,9 @@ object DeepWorkStore {
                         val title = lo.optString("title", "")
                         val range = lo.optString("range", "")
                         val isFit = lo.optBoolean("isFitness", isFitnessTitle(title))
+                        val isRest = lo.optBoolean("isRest", false)
                         if (title.isNotBlank()) {
-                            logs.add(DeepWorkLogEntry(id = id, title = title, timeRange = range, isFitness = isFit))
+                            logs.add(DeepWorkLogEntry(id = id, title = title, timeRange = range, isFitness = isFit, isRest = isRest))
                         }
                     }
                 }
@@ -152,8 +160,9 @@ object DeepWorkStore {
                 }
                 result[dateKey] = DeepWorkDayRecord(
                     dateKey = dateKey,
-                    completedHours = hrs - fitHrs,
+                    completedHours = hrs - fitHrs - restHrs,
                     fitnessHours = fitHrs,
+                    restHours = restHrs - fitHrs,
                     milestone = obj.optString("milestone", ""),
                     completedEventIds = evIds,
                     completedLogs = logs,
@@ -173,6 +182,8 @@ object DeepWorkStore {
             rec.completedHours.sorted().forEach { hArr.put(it) }
             val fhArr = JSONArray()
             rec.fitnessHours.sorted().forEach { fhArr.put(it) }
+            val rhArr = JSONArray()
+            rec.restHours.sorted().forEach { rhArr.put(it) }
             val eArr = JSONArray()
             rec.completedEventIds.forEach { eArr.put(it) }
             val lArr = JSONArray()
@@ -182,6 +193,7 @@ object DeepWorkStore {
                 lo.put("title", entry.title)
                 lo.put("range", entry.timeRange)
                 lo.put("isFitness", entry.isFitness)
+                lo.put("isRest", entry.isRest)
                 lArr.put(lo)
             }
             val lblObj = JSONObject()
@@ -190,6 +202,7 @@ object DeepWorkStore {
             }
             obj.put("hours", hArr)
             obj.put("fitnessHours", fhArr)
+            obj.put("restHours", rhArr)
             obj.put("events", eArr)
             obj.put("logs", lArr)
             obj.put("hourLabels", lblObj)
@@ -309,6 +322,10 @@ object DeepWorkStore {
                 // 点击已标红的健身格：取消标记
                 updated[dateKey] = cur.copy(fitnessHours = cur.fitnessHours - hour)
             }
+            hour in cur.restHours -> {
+                // 点击已标黄的兑换休息格：取消标记
+                updated[dateKey] = cur.copy(restHours = cur.restHours - hour)
+            }
             hour in cur.completedHours -> {
                 // 点击已涂黑的专注格：取消标记
                 updated[dateKey] = cur.copy(completedHours = cur.completedHours - hour)
@@ -381,6 +398,92 @@ object DeepWorkStore {
         )
         return updated to true
     }
+
+    /**
+     * 兑换自由时长（10~60分钟）时，自动把对应时段涂成黄色写入记分板（不计入专注分/不加币）
+     */
+    fun recordRedeemedRest(
+        records: Map<String, DeepWorkDayRecord>,
+        recordId: String,
+        title: String,
+        durationMinutes: Int
+    ): Map<String, DeepWorkDayRecord> {
+        val dateKey = todayKey()
+        val cur = records[dateKey] ?: DeepWorkDayRecord(dateKey)
+        val nowMs = System.currentTimeMillis()
+        val endMs = nowMs + durationMinutes.coerceAtLeast(1) * 60_000L
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = nowMs
+        val startH = cal.get(Calendar.HOUR_OF_DAY)
+        cal.timeInMillis = (endMs - 1000L).coerceAtLeast(nowMs)
+        val endH = cal.get(Calendar.HOUR_OF_DAY)
+        val spanHours = mutableSetOf<Int>()
+        for (h in startH..endH) {
+            if (h in 8..22) spanHours.add(h)
+        }
+        if (spanHours.isEmpty()) {
+            spanHours.add(startH.coerceIn(8, 22))
+        }
+        // 不覆盖已获得的黑色专注格或红色健身格，只把空闲格标成黄色
+        val newYellowHours = spanHours - cur.completedHours - cur.fitnessHours
+        val cleanTitle = title.trim().ifBlank { "自由休息" }
+        val timeRange = "${hmFmt.format(Date(nowMs))}-${hmFmt.format(Date(endMs))}"
+        val entry = DeepWorkLogEntry(
+            id = recordId,
+            title = cleanTitle,
+            timeRange = timeRange,
+            isFitness = false,
+            isRest = true
+        )
+        val nextLogs = cur.completedLogs.filterNot { it.id == recordId } + entry
+        val nextLabels = cur.hourLabels.toMutableMap()
+        newYellowHours.forEach { h -> nextLabels[h] = cleanTitle }
+        val nextMilestone = buildMilestoneFromLogs(nextLogs, cur.milestone)
+
+        val updated = records.toMutableMap()
+        updated[dateKey] = cur.copy(
+            restHours = cur.restHours + newYellowHours,
+            completedLogs = nextLogs,
+            hourLabels = nextLabels,
+            milestone = nextMilestone
+        )
+        return updated
+    }
+
+    /**
+     * 撤销自由时长兑换时，同步从记分板移除对应黄色休息记录
+     */
+    fun removeRedeemedRest(
+        records: Map<String, DeepWorkDayRecord>,
+        recordId: String
+    ): Map<String, DeepWorkDayRecord> {
+        val updated = records.toMutableMap()
+        var changed = false
+        records.forEach { (dateKey, cur) ->
+            val target = cur.completedLogs.firstOrNull { it.id == recordId && it.isRest }
+            if (target != null) {
+                changed = true
+                val nextLogs = cur.completedLogs.filterNot { it.id == recordId }
+                val hoursToRemove = cur.hourLabels.filterValues { it == target.title }.keys
+                val nextLabels = cur.hourLabels.toMutableMap()
+                hoursToRemove.forEach { h -> nextLabels.remove(h) }
+                val nextMilestone = if (nextLogs.isNotEmpty()) {
+                    buildMilestoneFromLogs(nextLogs, cur.milestone)
+                } else {
+                    cur.milestone.split(" / ").map { it.trim() }
+                        .filter { it.isNotEmpty() && it != target.title }
+                        .joinToString(" / ")
+                }
+                updated[dateKey] = cur.copy(
+                    restHours = cur.restHours - hoursToRemove,
+                    completedLogs = nextLogs,
+                    hourLabels = nextLabels,
+                    milestone = nextMilestone
+                )
+            }
+        }
+        return if (changed) updated else records
+    }
 }
 
 private val BoardBg = Color(0xFFFDFBF7)
@@ -389,6 +492,9 @@ private val BoardSub = Color(0xFF5A5A60)
 private val BoardBorder = Color(0xFFD6D2C9)
 private val FitnessRed = Color(0xFFD93025)
 private val FitnessRedSoft = Color(0xFFFDECEC)
+private val RestYellow = Color(0xFFEAB308)
+private val RestYellowSoft = Color(0xFFFEF9C3)
+private val RestYellowText = Color(0xFFA16207)
 private val MorningHeaderBg = Color(0xFFF9EEDB)
 private val AfternoonHeaderBg = Color(0xFFE5F0EB)
 private val EveningHeaderBg = Color(0xFFEAE8F6)
@@ -446,7 +552,7 @@ fun DeepWorkScoreboardScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("深度工作周记分板", fontSize = 20.sp, fontWeight = FontWeight.Black, color = BoardInk)
                 Text(
-                    "累计专注 ${allTimeHours} 小时 · 连续 ${streakDays} 天 · 黑=专注计分 · 红=健身不计分",
+                    "累计专注 ${allTimeHours} 小时 · 连续 ${streakDays} 天 · 黑=专注 · 红=健身 · 黄=兑换休息",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = BoardSub
@@ -540,7 +646,7 @@ fun DeepWorkScoreboardScreen(
         ) {
             val tagPrefix = if (selectedDetailDateKey == todayKey) "今日已完成" else "${detailLabel}已完成"
             Text(
-                text = "$tagPrefix（专注${detailRec.score}h${if (detailRec.fitnessHours.isNotEmpty()) " · 健身${detailRec.fitnessHours.size}h" else ""}）：",
+                text = "$tagPrefix（专注${detailRec.score}h${if (detailRec.fitnessHours.isNotEmpty()) " · 健身${detailRec.fitnessHours.size}h" else ""}${if (detailRec.restHours.isNotEmpty()) " · 休息${detailRec.restHours.size}h" else ""}）：",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = BoardInk
@@ -554,10 +660,26 @@ fun DeepWorkScoreboardScreen(
             ) {
                 if (detailRec.completedLogs.isNotEmpty()) {
                     detailRec.completedLogs.forEach { entry ->
-                        val chipBg = if (entry.isFitness) FitnessRedSoft else Color(0xFFF1F1F5)
-                        val chipBorder = if (entry.isFitness) FitnessRed else Color(0xFFCCCCCC)
-                        val dotColor = if (entry.isFitness) FitnessRed else BoardInk
-                        val textColor = if (entry.isFitness) FitnessRed else BoardInk
+                        val chipBg = when {
+                            entry.isFitness -> FitnessRedSoft
+                            entry.isRest -> RestYellowSoft
+                            else -> Color(0xFFF1F1F5)
+                        }
+                        val chipBorder = when {
+                            entry.isFitness -> FitnessRed
+                            entry.isRest -> RestYellow
+                            else -> Color(0xFFCCCCCC)
+                        }
+                        val dotColor = when {
+                            entry.isFitness -> FitnessRed
+                            entry.isRest -> RestYellow
+                            else -> BoardInk
+                        }
+                        val textColor = when {
+                            entry.isFitness -> FitnessRed
+                            entry.isRest -> RestYellowText
+                            else -> BoardInk
+                        }
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -677,18 +799,21 @@ fun DeepWorkScoreboardScreen(
                         )
                     }
 
-                    // 15 个方框（8:00-23:00）：黑色=专注计分，红色=健身不计分
+                    // 15 个方框（8:00-23:00）：黑色=专注计分，红色=健身不计分，黄色=兑换休息不计分
                     for (h in 8..22) {
                         val isFocusFilled = h in rec.completedHours
                         val isFitnessFilled = h in rec.fitnessHours
+                        val isRestFilled = h in rec.restHours
                         val fillColor = when {
                             isFitnessFilled -> FitnessRed
                             isFocusFilled -> Color(0xFF141414)
+                            isRestFilled -> RestYellow
                             else -> Color.Transparent
                         }
                         val borderColor = when {
                             isFitnessFilled -> FitnessRed
                             isFocusFilled -> Color(0xFF141414)
+                            isRestFilled -> RestYellow
                             else -> Color(0xFF8C8C92)
                         }
                         Box(

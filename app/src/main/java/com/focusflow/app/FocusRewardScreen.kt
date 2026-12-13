@@ -43,7 +43,8 @@ data class FocusRewardItem(
     val countdownMinutes: Int = 0, // >0 表示兑换后直接自动启动对应分钟倒计时
     val priceTag: String = "",
     val badgeColor: Color,
-    val isClothingTier: Boolean = false
+    val isClothingTier: Boolean = false,
+    val planTitle: String = ""
 )
 
 data class RewardRedemptionRecord(
@@ -258,6 +259,18 @@ val RewardStoreThemes: List<RewardStoreTheme> = listOf(
     )
 )
 
+// 自由时长兑换可选用途标签（点选后再点下方时长，直接写入倒计时与日历）
+val FreeTimePurposes: List<String> = listOf(
+    "看闲书",
+    "自由放松",
+    "随便复习",
+    "干点正事",
+    "拿快递",
+    "刷手机",
+    "外出办事",
+    "整理收拾"
+)
+
 // 自由时长兑换（10~60 分钟六档：每 10 分钟 = 0.1 专注币，兑换后直接开始倒计时）
 val FocusTimeTiers: List<FocusRewardItem> = listOf(
     FocusRewardItem(
@@ -422,6 +435,7 @@ object FocusRewardStore {
     private const val KEY_RECORDS = "redemption_records_json"
     private const val KEY_THEME = "reward_theme_idx"
     private const val KEY_LAYOUT = "reward_layout_idx"
+    private const val KEY_FREE_TIME_PURPOSE = "free_time_purpose_idx"
 
     private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     private val hmFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -449,6 +463,18 @@ object FocusRewardStore {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putInt(KEY_LAYOUT, index.coerceIn(0, RewardLayoutSpecs.lastIndex))
+            .apply()
+    }
+
+    fun loadFreeTimePurposeIndex(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_FREE_TIME_PURPOSE, 0).coerceIn(0, FreeTimePurposes.lastIndex)
+    }
+
+    fun saveFreeTimePurposeIndex(context: Context, index: Int) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_FREE_TIME_PURPOSE, index.coerceIn(0, FreeTimePurposes.lastIndex))
             .apply()
     }
 
@@ -547,6 +573,7 @@ fun FocusRewardScreen(
     val context = LocalContext.current
     var showSkinPicker by remember { mutableStateOf(false) }
     var layoutIndex by remember { mutableIntStateOf(FocusRewardStore.loadLayoutIndex(context)) }
+    var selectedPurposeIndex by remember { mutableIntStateOf(FocusRewardStore.loadFreeTimePurposeIndex(context)) }
 
     val todayKey = remember { FocusRewardStore.todayKey() }
     val todayEarnedTenths = (deepWorkRecords[todayKey]?.completedHours?.size ?: 0) * 10 + todayMicroChecks
@@ -773,24 +800,18 @@ fun FocusRewardScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val selectedPurpose = FreeTimePurposes[selectedPurposeIndex.coerceIn(0, FreeTimePurposes.lastIndex)]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "自由时长兑换 · 换完直接倒计时",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Black,
-                                color = theme.titleColor
-                            )
-                            Text(
-                                text = "看闲书 / 自由放松 / 随便复习 · 每 10 分钟 = 0.1 专注币，点完立刻开倒数",
-                                fontSize = 11.sp,
-                                color = theme.subColor
-                            )
-                        }
+                        Text(
+                            text = "自由时长兑换",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black,
+                            color = theme.titleColor
+                        )
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -798,6 +819,41 @@ fun FocusRewardScreen(
                                 .padding(horizontal = 9.dp, vertical = 4.dp)
                         ) {
                             Text("0.1币/10分", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = theme.accentColor)
+                        }
+                    }
+
+                    // 用途快捷切换栏（看闲书 / 自由放松 / 随便复习 / 干点正事 / 拿快递 等）
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FreeTimePurposes.forEachIndexed { idx, purpose ->
+                            val isSelected = idx == selectedPurposeIndex
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (isSelected) theme.accentColor else theme.pillBg)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) theme.accentColor else theme.pillBorder,
+                                        shape = RoundedCornerShape(50)
+                                    )
+                                    .clickable {
+                                        selectedPurposeIndex = idx
+                                        FocusRewardStore.saveFreeTimePurposeIndex(context, idx)
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = purpose,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = if (isSelected) theme.accentOnColor else theme.pillText
+                                )
+                            }
                         }
                     }
 
@@ -820,7 +876,14 @@ fun FocusRewardScreen(
                                                 if (can) tier.badgeColor.copy(alpha = 0.55f) else theme.cardBorder,
                                                 RoundedCornerShape(14.dp)
                                             )
-                                            .clickable { onRedeem(tier) }
+                                            .clickable {
+                                                onRedeem(
+                                                    tier.copy(
+                                                        title = "$selectedPurpose ${tier.countdownMinutes} 分钟",
+                                                        planTitle = selectedPurpose
+                                                    )
+                                                )
+                                            }
                                             .padding(horizontal = 8.dp, vertical = 10.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
