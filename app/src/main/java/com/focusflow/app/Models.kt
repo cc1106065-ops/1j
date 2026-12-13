@@ -68,7 +68,8 @@ enum class TouchAction(val title: String, val desc: String) {
     SHOW_SCHEDULE_20S("查看今日全部日程（可调时长）", "弹出今日全部日程并可打勾联动记分板"),
     TOGGLE_TICK("开关钟表滴滴声", "开启/关闭当前所选单音调秒针滴滴声"),
     SHOW_TASKS_PEEK("查看今日任务（待办清单）", "弹出拿快递/退货等今日任务浮层，可勾选与新增"),
-    SHOW_SCHEDULE_AND_TASKS("查看今日日程与任务（同屏）", "同时展示今日日程与今日任务，横屏左右双栏一目了然")
+    SHOW_SCHEDULE_AND_TASKS("查看今日日程与任务（同屏）", "同时展示今日日程与今日任务，横屏左右双栏一目了然"),
+    OPEN_REWARD_STORE("打开专注奖励兑换表", "一键打开/关闭专注奖励兑换页，按已完成专注块挑奖励")
 }
 
 data class FocusSettings(
@@ -89,7 +90,13 @@ data class FocusSettings(
     val lightSensorNightEnabled: Boolean = true, // 晚上 21:00-23:00 光线传感器监测：关灯才降到最低亮度，开灯保持不变
     val lightSensorEndHour: Int = 23, // 光线监测结束时间（默认 23:00 之后统一最低护眼亮度）
     val darkAutoSleepWaveEnabled: Boolean = true, // 晚上关灯自动播放德尔塔助眠波(2.5Hz)，开灯自动切回之前选的波
-    val idleMicroStyleIndex: Int = 0, // 空档喝水/微行动界面皮肤（0..9 共10套，默认 0=极简纯白）
+    val idleMicroStyleIndex: Int = 0, // 空档喝水/微行动界面预设配色（0..9 共10套，默认 0=极简纯白）
+    val idleMicroLayoutIndex: Int = 0, // 空档喝水界面布局规格（0..4 共5种精致规格）
+    val idleFingerCameraEnabled: Boolean = false, // 喝水界面专属摄像头手指识别（比 1–5 自动打卡）
+    val idleCustomColorEnabled: Boolean = false, // 喝水界面自定义手调色开关
+    val idleCustomBgHue: Float = 210f, // 自定义背景色相 (0..360)
+    val idleCustomBgLightness: Float = 0.96f, // 自定义背景明暗 (0.06..0.98)
+    val idleCustomAccentHue: Float = 215f, // 自定义强调色相 (0..360)
     val rootChargeLimit90Enabled: Boolean = true, // Root 90% 充电保护（充到 90% 暂停充电防鼓包）
     val voiceEnabled: Boolean = false, // 语音控制开关
     val useChinaMirror: Boolean = true,

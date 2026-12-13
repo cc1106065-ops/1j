@@ -66,6 +66,12 @@ fun loadFocusSettings(context: Context): FocusSettings {
         lightSensorEndHour = p.getInt("set_light_sensor_end_h", 23).coerceIn(0, 23),
         darkAutoSleepWaveEnabled = p.getBoolean("set_dark_auto_sleep_wave", true),
         idleMicroStyleIndex = p.getInt("set_idle_micro_style", 0).coerceIn(0, IdleMicroThemes.lastIndex),
+        idleMicroLayoutIndex = p.getInt("set_idle_micro_layout", 0).coerceIn(0, IdleMicroLayoutSpecs.lastIndex),
+        idleFingerCameraEnabled = p.getBoolean("set_idle_finger_cam", false),
+        idleCustomColorEnabled = p.getBoolean("set_idle_custom_color", false),
+        idleCustomBgHue = p.getFloat("set_idle_bg_hue", 210f).coerceIn(0f, 360f),
+        idleCustomBgLightness = p.getFloat("set_idle_bg_light", 0.96f).coerceIn(0.06f, 0.98f),
+        idleCustomAccentHue = p.getFloat("set_idle_acc_hue", 215f).coerceIn(0f, 360f),
         rootChargeLimit90Enabled = p.getBoolean("set_root_charge_90", true),
         voiceEnabled = p.getBoolean("set_voice_on", false),
         useChinaMirror = p.getBoolean("set_china_mirror", true),
@@ -123,6 +129,12 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_light_sensor_end_h", s.lightSensorEndHour)
         .putBoolean("set_dark_auto_sleep_wave", s.darkAutoSleepWaveEnabled)
         .putInt("set_idle_micro_style", s.idleMicroStyleIndex)
+        .putInt("set_idle_micro_layout", s.idleMicroLayoutIndex)
+        .putBoolean("set_idle_finger_cam", s.idleFingerCameraEnabled)
+        .putBoolean("set_idle_custom_color", s.idleCustomColorEnabled)
+        .putFloat("set_idle_bg_hue", s.idleCustomBgHue)
+        .putFloat("set_idle_bg_light", s.idleCustomBgLightness)
+        .putFloat("set_idle_acc_hue", s.idleCustomAccentHue)
         .putBoolean("set_root_charge_90", s.rootChargeLimit90Enabled)
         .putBoolean("set_voice_on", s.voiceEnabled)
         .putBoolean("set_china_mirror", s.useChinaMirror)
@@ -1013,49 +1025,149 @@ private fun SystemUpdateSection(
         "光线传感器：当前 ${ambientLightState.currentLux.toInt()} lux（$stateWord$basePart）"
     }
 
-    // 空档喝水/微行动界面：10 套精致皮肤选择器（6款白底 + 4款深色）
+    // 空档喝水/微行动界面：专属摄像头手指识别 + 5 种布局规格 + 10 套预设/手调自定义配色
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(PanelCard)
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Text("空档喝水/微行动界面（10 种风格可选）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
-        Text("前 6 款为精致白底/浅色系，后 4 款为护眼深色系，点一下立即生效", fontSize = 11.sp, color = PanelSub)
-        IdleMicroThemes.chunked(2).forEachIndexed { rowIdx, pair ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                pair.forEachIndexed { colIdx, theme ->
+        Text("喝水微行动界面 · 规格 / 配色 / 专属摄像头", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+
+        // 专属摄像头手指识别开关（仅在喝水界面启用）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFFEEEFF7))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("专属摄像头手指打卡（比 1–5 自动点）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("仅在喝水界面开启前置镜头：比 1=喝水、4=洗手，稳 1 秒自动打卡 +0.1 专注度，5 秒内可撤回", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.idleFingerCameraEnabled,
+                onCheckedChange = { onChange(settings.copy(idleFingerCameraEnabled = it)) }
+            )
+        }
+
+        // 5 种截然不同的布局规格
+        Text("界面布局规格（5 种排布）", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+        IdleMicroLayoutSpecs.chunked(2).forEachIndexed { rowIdx, pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pair.forEachIndexed { colIdx, specName ->
                     val idx = rowIdx * 2 + colIdx
-                    val sel = settings.idleMicroStyleIndex == idx
-                    Row(
+                    val sel = settings.idleMicroLayoutIndex == idx
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (sel) PanelAccent else Color(0xFFEAEAF2))
-                            .clickable { onChange(settings.copy(idleMicroStyleIndex = idx)) }
+                            .clickable { onChange(settings.copy(idleMicroLayoutIndex = idx)) }
                             .padding(horizontal = 8.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
+                        Text(specName, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else PanelInk, maxLines = 1)
+                    }
+                }
+                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+
+        // 手动画/自定义配色开关 + 调色滑条
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("自定义手调色（自己拖背景与强调色）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+                Text("开启后可自由调任何浅色/深色背景与高亮配色", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.idleCustomColorEnabled,
+                onCheckedChange = { onChange(settings.copy(idleCustomColorEnabled = it)) }
+            )
+        }
+        if (settings.idleCustomColorEnabled) {
+            val previewBg = Color.hsl(settings.idleCustomBgHue, 0.30f, settings.idleCustomBgLightness)
+            val previewAcc = Color.hsl(settings.idleCustomAccentHue, 0.78f, 0.48f)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(previewBg)
+                    .border(1.dp, previewAcc, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "实时配色预览",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (settings.idleCustomBgLightness >= 0.56f) Color(0xFF111827) else Color.White
+                )
+                Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(previewAcc))
+            }
+            Text("背景色相 (${settings.idleCustomBgHue.toInt()}°)", fontSize = 10.sp, color = PanelSub)
+            Slider(
+                value = settings.idleCustomBgHue,
+                onValueChange = { onChange(settings.copy(idleCustomBgHue = it)) },
+                valueRange = 0f..360f
+            )
+            Text("背景明暗 (${(settings.idleCustomBgLightness * 100).toInt()}% · 左深色 / 右浅白)", fontSize = 10.sp, color = PanelSub)
+            Slider(
+                value = settings.idleCustomBgLightness,
+                onValueChange = { onChange(settings.copy(idleCustomBgLightness = it)) },
+                valueRange = 0.06f..0.98f
+            )
+            Text("强调色相 (${settings.idleCustomAccentHue.toInt()}°)", fontSize = 10.sp, color = PanelSub)
+            Slider(
+                value = settings.idleCustomAccentHue,
+                onValueChange = { onChange(settings.copy(idleCustomAccentHue = it)) },
+                valueRange = 0f..360f
+            )
+        } else {
+            Text("预设配色（前 6 款浅白 + 后 4 款深色）", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+            IdleMicroThemes.chunked(2).forEachIndexed { rowIdx, pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    pair.forEachIndexed { colIdx, theme ->
+                        val idx = rowIdx * 2 + colIdx
+                        val sel = settings.idleMicroStyleIndex == idx
+                        Row(
                             modifier = Modifier
-                                .size(13.dp)
-                                .clip(CircleShape)
-                                .background(theme.bgBrushColors.first())
-                                .border(1.dp, if (theme.isLight) Color(0xFFCBD5E1) else Color(0xFF475569), CircleShape)
-                        )
-                        Text(
-                            text = theme.name,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (sel) Color.White else PanelInk,
-                            maxLines = 1
-                        )
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sel) PanelAccent else Color(0xFFEAEAF2))
+                                .clickable { onChange(settings.copy(idleMicroStyleIndex = idx, idleCustomColorEnabled = false)) }
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clip(CircleShape)
+                                    .background(theme.bgBrushColors.first())
+                                    .border(1.dp, if (theme.isLight) Color(0xFFCBD5E1) else Color(0xFF475569), CircleShape)
+                            )
+                            Text(
+                                text = theme.name,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sel) Color.White else PanelInk,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

@@ -1,7 +1,12 @@
 package com.focusflow.app
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -22,6 +27,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -464,11 +470,139 @@ object IdleMicroActionStore {
         root.put(todayKey(), dayObj)
         prefs.edit().putString(KEY_DATA, root.toString()).apply()
     }
+
+    /** 统计历史所有日期累计打卡总次数（每次 = 0.1 专注度 ≈ ¥0.8） */
+    fun loadAllTimeTotalChecks(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_DATA, null) ?: return 0
+        return try {
+            val root = JSONObject(raw)
+            var sum = 0
+            val dayKeys = root.keys()
+            while (dayKeys.hasNext()) {
+                val dk = dayKeys.next()
+                val dayObj = root.optJSONObject(dk) ?: continue
+                val itemKeys = dayObj.keys()
+                while (itemKeys.hasNext()) {
+                    val ik = itemKeys.next()
+                    val v = dayObj.optInt(ik, 0)
+                    if (v > 0) sum += v
+                }
+            }
+            sum
+        } catch (_: Exception) {
+            0
+        }
+    }
+}
+
+
+val IdleMicroLayoutSpecs: List<String> = listOf(
+    "1. 经典双栏悬浮卡",
+    "2. 巨字居中五卡排",
+    "3. 苹果桌面磁贴风",
+    "4. 极简杂志竖排钟",
+    "5. 手势交互大按钮"
+)
+
+data class IdleAutoCheckUndo(
+    val fingerCount: Int,
+    val item: IdleMicroActionItem,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+fun buildCustomIdleTheme(
+    bgHue: Float,
+    bgLightness: Float,
+    accentHue: Float
+): IdleMicroTheme {
+    val hBg = bgHue.coerceIn(0f, 360f)
+    val lBg = bgLightness.coerceIn(0.06f, 0.98f)
+    val hAcc = accentHue.coerceIn(0f, 360f)
+    val isLight = lBg >= 0.56f
+    val satBg = if (lBg > 0.92f || lBg < 0.12f) 0.18f else 0.34f
+
+    val bg1 = Color.hsl(hBg, satBg, lBg)
+    val bg2 = Color.hsl((hBg + 14f) % 360f, (satBg + 0.06f).coerceAtMost(0.55f), (if (isLight) lBg - 0.045f else lBg + 0.055f).coerceIn(0.04f, 0.99f))
+    val accent = Color.hsl(hAcc, if (isLight) 0.78f else 0.82f, if (isLight) 0.45f else 0.62f)
+    val accent2 = Color.hsl((hAcc + 35f) % 360f, 0.72f, if (isLight) 0.44f else 0.58f)
+
+    return if (isLight) {
+        IdleMicroTheme(
+            name = "自定义手调色",
+            isLight = true,
+            bgBrushColors = listOf(bg1, bg2),
+            clockMainColor = Color(0xFF111827),
+            clockSecColor = accent,
+            metaTextColor = Color(0xFF4B5563),
+            statCardBg = Color(0xEFFFFFFF),
+            statCardBorder = accent.copy(alpha = 0.24f),
+            statTitleColor = Color(0xFF111827),
+            statSubColor = Color(0xFF4B5563),
+            panelBg = Color(0xF5FFFFFF),
+            panelBorder = accent.copy(alpha = 0.22f),
+            panelHeaderColor = Color(0xFF111827),
+            rowBg = Color.hsl(hBg, 0.22f, 0.96f),
+            rowDoneBg = accent.copy(alpha = 0.12f),
+            rowBorder = Color(0xFFE2E8F0),
+            rowDoneBorder = accent.copy(alpha = 0.55f),
+            rowTitleColor = Color(0xFF111827),
+            rowDurationColor = Color(0xFF6B7280),
+            progressTrackColor = Color(0xFFE5E7EB),
+            progressGradColors = listOf(accent, accent2),
+            badgeBg = accent,
+            badgeText = Color.White,
+            doneAccent = accent,
+            doneCheckInk = Color.White,
+            pillBg = Color(0xEAFFFFFF),
+            pillBorder = accent.copy(alpha = 0.30f),
+            pillText = Color(0xFF374151)
+        )
+    } else {
+        IdleMicroTheme(
+            name = "自定义手调色",
+            isLight = false,
+            bgBrushColors = listOf(bg1, bg2),
+            clockMainColor = Color(0xFFF8FAFC),
+            clockSecColor = accent,
+            metaTextColor = Color(0xFFCBD5E1),
+            statCardBg = Color(0x28FFFFFF),
+            statCardBorder = accent.copy(alpha = 0.32f),
+            statTitleColor = Color(0xFFF8FAFC),
+            statSubColor = Color(0xFFCBD5E1),
+            panelBg = Color(0x22FFFFFF),
+            panelBorder = accent.copy(alpha = 0.30f),
+            panelHeaderColor = Color(0xFFF8FAFC),
+            rowBg = Color(0x18FFFFFF),
+            rowDoneBg = accent.copy(alpha = 0.22f),
+            rowBorder = Color(0x26FFFFFF),
+            rowDoneBorder = accent.copy(alpha = 0.70f),
+            rowTitleColor = Color(0xFFF8FAFC),
+            rowDurationColor = Color(0xFFCBD5E1),
+            progressTrackColor = Color(0x26FFFFFF),
+            progressGradColors = listOf(accent, accent2),
+            badgeBg = accent,
+            badgeText = Color(0xFF0B1120),
+            doneAccent = accent,
+            doneCheckInk = Color(0xFF0B1120),
+            pillBg = Color(0x26FFFFFF),
+            pillBorder = accent.copy(alpha = 0.40f),
+            pillText = Color(0xFFE2E8F0)
+        )
+    }
 }
 
 @Composable
 fun IdleMicroActionScreen(
     styleIndex: Int = 0,
+    layoutIndex: Int = 0,
+    customColorEnabled: Boolean = false,
+    customBgHue: Float = 210f,
+    customBgLightness: Float = 0.96f,
+    customAccentHue: Float = 215f,
+    fingerState: IdleFingerDetectState = IdleFingerDetectState(),
+    autoUndo: IdleAutoCheckUndo? = null,
+    autoUndoRemainSec: Int = 0,
     clockH: String,
     clockM: String,
     clockS: String,
@@ -479,11 +613,22 @@ fun IdleMicroActionScreen(
     bottomPadding: Dp,
     onCheckIn: (IdleMicroActionItem) -> Unit,
     onDecrement: (IdleMicroActionItem) -> Unit,
+    onUndoAutoCheck: () -> Unit = {},
     onDismissToClock: () -> Unit,
-    onCycleStyle: () -> Unit = {}
+    onCycleStyle: () -> Unit = {},
+    onCycleLayout: () -> Unit = {}
 ) {
-    val theme = IdleMicroThemes[styleIndex.coerceIn(0, IdleMicroThemes.lastIndex)]
+    val theme = remember(styleIndex, customColorEnabled, customBgHue, customBgLightness, customAccentHue) {
+        if (customColorEnabled) {
+            buildCustomIdleTheme(customBgHue, customBgLightness, customAccentHue)
+        } else {
+            IdleMicroThemes[styleIndex.coerceIn(0, IdleMicroThemes.lastIndex)]
+        }
+    }
+    val safeLayout = layoutIndex.coerceIn(0, IdleMicroLayoutSpecs.lastIndex)
     val totalChecks = counts.values.sum()
+    val todayFocusBonusStr = String.format(Locale.US, "%.1f", totalChecks * 0.1f)
+    val todayYuanStr = String.format(Locale.US, "%.1f", totalChecks * 0.8f)
     val doneCategories = DefaultIdleMicroActions.count { (counts[it.id] ?: 0) > 0 }
     val categoryProgress = (doneCategories.toFloat() / DefaultIdleMicroActions.size.toFloat()).coerceIn(0f, 1f)
 
@@ -492,7 +637,8 @@ fun IdleMicroActionScreen(
             val c = counts[item.id] ?: 0
             if (c > 0) "${item.title}×$c" else null
         }
-        if (parts.isEmpty()) "空档时间动起来，点右侧圆点打卡记录" else "今日已打卡：${parts.joinToString(" · ")}"
+        if (parts.isEmpty()) "每次打卡 +0.1 专注度（约 ¥0.8）· 支持点圆点或比 1–5 手势"
+        else "今日：${parts.joinToString(" · ")}"
     }
 
     val metaLine = buildString {
@@ -511,232 +657,829 @@ fun IdleMicroActionScreen(
             .background(Brush.linearGradient(colors = theme.bgBrushColors))
             .windowInsetsPadding(WindowInsets.displayCutout)
             .padding(
-                start = if (isLandscape) 24.dp else 18.dp,
-                end = if (isLandscape) 24.dp else 18.dp,
-                top = if (isLandscape) 16.dp else 24.dp,
-                bottom = bottomPadding + 14.dp
+                start = if (isLandscape) 22.dp else 16.dp,
+                end = if (isLandscape) 22.dp else 16.dp,
+                top = if (isLandscape) 14.dp else 22.dp,
+                bottom = bottomPadding + 12.dp
             )
     ) {
-        if (isLandscape) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(22.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 左侧：大时间 + 今日战绩卡片 + 切回提示
-                Column(
+        // 5 种截然不同的精致布局规格
+        when (safeLayout) {
+            1 -> IdleLayoutCenteredFiveCards(
+                theme = theme,
+                clockH = clockH,
+                clockM = clockM,
+                clockS = clockS,
+                metaLine = metaLine,
+                counts = counts,
+                totalChecks = totalChecks,
+                todayFocusBonusStr = todayFocusBonusStr,
+                todayYuanStr = todayYuanStr,
+                fingerState = fingerState,
+                isLandscape = isLandscape,
+                layoutIndex = safeLayout,
+                styleIndex = styleIndex,
+                customColorEnabled = customColorEnabled,
+                onCheckIn = onCheckIn,
+                onDecrement = onDecrement,
+                onCycleLayout = onCycleLayout,
+                onCycleStyle = onCycleStyle
+            )
+            2 -> IdleLayoutAppleTiles(
+                theme = theme,
+                clockH = clockH,
+                clockM = clockM,
+                clockS = clockS,
+                metaLine = metaLine,
+                counts = counts,
+                totalChecks = totalChecks,
+                todayFocusBonusStr = todayFocusBonusStr,
+                todayYuanStr = todayYuanStr,
+                fingerState = fingerState,
+                isLandscape = isLandscape,
+                layoutIndex = safeLayout,
+                styleIndex = styleIndex,
+                customColorEnabled = customColorEnabled,
+                onCheckIn = onCheckIn,
+                onDecrement = onDecrement,
+                onCycleLayout = onCycleLayout,
+                onCycleStyle = onCycleStyle
+            )
+            3 -> IdleLayoutEditorialVerticalClock(
+                theme = theme,
+                clockH = clockH,
+                clockM = clockM,
+                clockS = clockS,
+                metaLine = metaLine,
+                counts = counts,
+                totalChecks = totalChecks,
+                todayFocusBonusStr = todayFocusBonusStr,
+                todayYuanStr = todayYuanStr,
+                fingerState = fingerState,
+                isLandscape = isLandscape,
+                layoutIndex = safeLayout,
+                styleIndex = styleIndex,
+                customColorEnabled = customColorEnabled,
+                onCheckIn = onCheckIn,
+                onDecrement = onDecrement,
+                onCycleLayout = onCycleLayout,
+                onCycleStyle = onCycleStyle
+            )
+            4 -> IdleLayoutGestureBigButtons(
+                theme = theme,
+                clockH = clockH,
+                clockM = clockM,
+                clockS = clockS,
+                metaLine = metaLine,
+                counts = counts,
+                totalChecks = totalChecks,
+                todayFocusBonusStr = todayFocusBonusStr,
+                todayYuanStr = todayYuanStr,
+                fingerState = fingerState,
+                isLandscape = isLandscape,
+                layoutIndex = safeLayout,
+                styleIndex = styleIndex,
+                customColorEnabled = customColorEnabled,
+                onCheckIn = onCheckIn,
+                onDecrement = onDecrement,
+                onCycleLayout = onCycleLayout,
+                onCycleStyle = onCycleStyle
+            )
+            else -> IdleLayoutClassicSplit(
+                theme = theme,
+                clockH = clockH,
+                clockM = clockM,
+                clockS = clockS,
+                metaLine = metaLine,
+                summaryText = summaryText,
+                counts = counts,
+                totalChecks = totalChecks,
+                todayFocusBonusStr = todayFocusBonusStr,
+                todayYuanStr = todayYuanStr,
+                categoryProgress = categoryProgress,
+                fingerState = fingerState,
+                isLandscape = isLandscape,
+                layoutIndex = safeLayout,
+                styleIndex = styleIndex,
+                customColorEnabled = customColorEnabled,
+                onCheckIn = onCheckIn,
+                onDecrement = onDecrement,
+                onCycleLayout = onCycleLayout,
+                onCycleStyle = onCycleStyle
+            )
+        }
+
+        // 顶部居中：摄像头手势自动打卡后的「5 秒撤回防误触悬浮条」
+        AnimatedVisibility(
+            visible = autoUndo != null && autoUndoRemainSec > 0,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 2.dp)
+        ) {
+            if (autoUndo != null) {
+                Row(
                     modifier = Modifier
-                        .weight(0.46f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.SpaceBetween
+                        .shadow(12.dp, RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xF018181B))
+                        .border(1.dp, Color(0x66F59E0B), RoundedCornerShape(50))
+                        .padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = metaLine,
-                            color = theme.metaTextColor,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "$clockH:$clockM",
-                                color = theme.clockMainColor,
-                                fontSize = 72.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = (-1).sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Text(
-                                text = ":$clockS",
-                                color = theme.clockSecColor,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(bottom = 12.dp),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    // 今日微行动能量统计卡片
-                    Column(
+                    Text(
+                        text = "手势[${autoUndo.fingerCount}] 已打卡「${autoUndo.item.title}」+0.1专注度",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(theme.statCardBg)
-                            .border(1.dp, theme.statCardBorder, RoundedCornerShape(18.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFFEF4444))
+                            .clickable(onClick = onUndoAutoCheck)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "今日微行动战绩",
-                                color = theme.statTitleColor,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (totalChecks > 0) theme.badgeBg else theme.progressTrackColor)
-                                    .padding(horizontal = 10.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "已完成 $totalChecks 次",
-                                    color = if (totalChecks > 0) theme.badgeText else theme.statSubColor,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(theme.progressTrackColor)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(categoryProgress)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Brush.horizontalGradient(theme.progressGradColors))
-                            )
-                        }
-
                         Text(
-                            text = summaryText,
-                            color = theme.statSubColor,
+                            text = "撤回 (${autoUndoRemainSec}s)",
+                            color = Color.White,
                             fontSize = 11.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 15.sp
+                            fontWeight = FontWeight.ExtraBold
                         )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(theme.pillBg)
-                                .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
-                                .clickable(onClick = onCycleStyle)
-                                .padding(horizontal = 11.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "换皮肤 ${styleIndex + 1}/${IdleMicroThemes.size}",
-                                color = theme.clockSecColor,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
                     }
                 }
+            }
+        }
+    }
+}
 
-                // 右侧：悬浮精致 5 项微行动打卡卡片
-                IdleActionCardPanel(
-                    theme = theme,
-                    counts = counts,
-                    totalChecks = totalChecks,
-                    modifier = Modifier
-                        .weight(0.54f)
-                        .fillMaxHeight(),
-                    onCheckIn = onCheckIn,
-                    onDecrement = onDecrement
+@Composable
+private fun IdleBottomSwitchPills(
+    theme: IdleMicroTheme,
+    layoutIndex: Int,
+    styleIndex: Int,
+    customColorEnabled: Boolean,
+    fingerState: IdleFingerDetectState,
+    onCycleLayout: () -> Unit,
+    onCycleStyle: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(theme.pillBg)
+                .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
+                .clickable(onClick = onCycleLayout)
+                .padding(horizontal = 11.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = "换规格 ${layoutIndex + 1}/${IdleMicroLayoutSpecs.size}",
+                color = theme.clockSecColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(theme.pillBg)
+                .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
+                .clickable(onClick = onCycleStyle)
+                .padding(horizontal = 11.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = if (customColorEnabled) "手调色" else "配色 ${styleIndex + 1}/${IdleMicroThemes.size}",
+                color = theme.pillText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        if (fingerState.active) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (fingerState.detectedFingers > 0) theme.doneAccent.copy(alpha = 0.22f)
+                        else theme.pillBg
+                    )
+                    .border(
+                        1.dp,
+                        if (fingerState.detectedFingers > 0) theme.doneAccent else theme.pillBorder,
+                        RoundedCornerShape(50)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = fingerState.statusText,
+                    color = if (fingerState.detectedFingers > 0) theme.doneAccent else theme.pillText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-        } else {
-            // 竖屏排布
+        }
+    }
+}
+
+// ==========================================
+// 规格 1：经典双栏悬浮卡
+// ==========================================
+@Composable
+private fun IdleLayoutClassicSplit(
+    theme: IdleMicroTheme,
+    clockH: String,
+    clockM: String,
+    clockS: String,
+    metaLine: String,
+    summaryText: String,
+    counts: Map<String, Int>,
+    totalChecks: Int,
+    todayFocusBonusStr: String,
+    todayYuanStr: String,
+    categoryProgress: Float,
+    fingerState: IdleFingerDetectState,
+    isLandscape: Boolean,
+    layoutIndex: Int,
+    styleIndex: Int,
+    customColorEnabled: Boolean,
+    onCheckIn: (IdleMicroActionItem) -> Unit,
+    onDecrement: (IdleMicroActionItem) -> Unit,
+    onCycleLayout: () -> Unit,
+    onCycleStyle: () -> Unit
+) {
+    if (isLandscape) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.weight(0.46f).fillMaxHeight(),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(metaLine, color = theme.metaTextColor, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("$clockH:$clockM", color = theme.clockMainColor, fontSize = 72.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp, maxLines = 1, softWrap = false)
+                        Text(":$clockS", color = theme.clockSecColor, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp, start = 2.dp), maxLines = 1, softWrap = false)
+                    }
+                }
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(theme.statCardBg)
+                        .border(1.dp, theme.statCardBorder, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("今日微行动战绩", color = theme.statTitleColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(theme.badgeBg)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "+$todayFocusBonusStr 专注度 (¥$todayYuanStr)",
+                                color = theme.badgeText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(theme.progressTrackColor)) {
+                        val animProg by animateFloatAsState(targetValue = categoryProgress, label = "catProg")
+                        Box(modifier = Modifier.fillMaxWidth(animProg).fillMaxHeight().clip(RoundedCornerShape(50)).background(Brush.horizontalGradient(theme.progressGradColors)))
+                    }
+                    Text(summaryText, color = theme.statSubColor, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                }
+                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+            }
+            IdleActionCardPanel(
+                theme = theme,
+                counts = counts,
+                totalChecks = totalChecks,
+                modifier = Modifier.weight(0.54f).fillMaxHeight(),
+                onCheckIn = onCheckIn,
+                onDecrement = onDecrement
+            )
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(metaLine, color = theme.metaTextColor, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("$clockH:$clockM", color = theme.clockMainColor, fontSize = 60.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+                    Text(":$clockS", color = theme.clockSecColor, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 10.dp))
+                }
+                Text("今日 +$todayFocusBonusStr 专注度（约 ¥$todayYuanStr）· $summaryText", color = theme.statSubColor, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IdleActionCardPanel(theme = theme, counts = counts, totalChecks = totalChecks, modifier = Modifier.weight(1f).fillMaxWidth(), onCheckIn = onCheckIn, onDecrement = onDecrement)
+            Box(modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+            }
+        }
+    }
+}
+
+// ==========================================
+// 规格 2：巨字居中五卡排布（顶部巨型时钟 + 下方 5 张精致竖卡一字排开）
+// ==========================================
+@Composable
+private fun IdleLayoutCenteredFiveCards(
+    theme: IdleMicroTheme,
+    clockH: String,
+    clockM: String,
+    clockS: String,
+    metaLine: String,
+    counts: Map<String, Int>,
+    totalChecks: Int,
+    todayFocusBonusStr: String,
+    todayYuanStr: String,
+    fingerState: IdleFingerDetectState,
+    isLandscape: Boolean,
+    layoutIndex: Int,
+    styleIndex: Int,
+    customColorEnabled: Boolean,
+    onCheckIn: (IdleMicroActionItem) -> Unit,
+    onDecrement: (IdleMicroActionItem) -> Unit,
+    onCycleLayout: () -> Unit,
+    onCycleStyle: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // 顶部居中大时钟与赚得专注度
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(metaLine, color = theme.metaTextColor, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(theme.badgeBg)
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = metaLine,
-                        color = theme.metaTextColor,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = "$clockH:$clockM",
-                            color = theme.clockMainColor,
-                            fontSize = 62.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = ":$clockS",
-                            color = theme.clockSecColor,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(bottom = 10.dp)
-                        )
-                    }
-                    Text(
-                        text = summaryText,
-                        color = theme.statSubColor,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = "已完成 $totalChecks 次 · +$todayFocusBonusStr 专注度 (¥$todayYuanStr)",
+                        color = theme.badgeText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
+            }
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = "$clockH:$clockM",
+                    color = theme.clockMainColor,
+                    fontSize = if (isLandscape) 66.sp else 56.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-2).sp
+                )
+                Text(
+                    text = ":$clockS",
+                    color = theme.clockSecColor,
+                    fontSize = if (isLandscape) 24.sp else 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 10.dp, start = 2.dp)
+                )
+            }
+        }
 
-                IdleActionCardPanel(
-                    theme = theme,
-                    counts = counts,
-                    totalChecks = totalChecks,
+        // 中部：5 张精致竖排微行动卡一字排开
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DefaultIdleMicroActions.forEachIndexed { idx, item ->
+                val cnt = counts[item.id] ?: 0
+                val done = cnt > 0
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
-                    onCheckIn = onCheckIn,
-                    onDecrement = onDecrement
-                )
+                        .fillMaxHeight()
+                        .shadow(if (theme.isLight) 4.dp else 8.dp, RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (done) theme.rowDoneBg else theme.panelBg)
+                        .border(if (done) 1.5.dp else 1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(18.dp))
+                        .clickable { onCheckIn(item) }
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(item.accentColor.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${idx + 1}", color = item.accentColor, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = item.title,
+                            color = theme.rowTitleColor,
+                            fontSize = if (isLandscape) 12.sp else 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(item.durationLabel, color = theme.rowDurationColor, fontSize = 9.sp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (done) theme.doneAccent else item.accentColor.copy(alpha = 0.15f))
+                            .clickable { if (done) onCheckIn(item) else onCheckIn(item) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (done) "✓ ×$cnt" else "+0.1",
+                            color = if (done) theme.doneCheckInk else item.accentColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+        }
 
+        // 底部控制胶囊
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+        }
+    }
+}
+
+// ==========================================
+// 规格 3：苹果桌面磁贴风（左侧时钟 + 右侧 2×3 精致方格磁贴）
+// ==========================================
+@Composable
+private fun IdleLayoutAppleTiles(
+    theme: IdleMicroTheme,
+    clockH: String,
+    clockM: String,
+    clockS: String,
+    metaLine: String,
+    counts: Map<String, Int>,
+    totalChecks: Int,
+    todayFocusBonusStr: String,
+    todayYuanStr: String,
+    fingerState: IdleFingerDetectState,
+    isLandscape: Boolean,
+    layoutIndex: Int,
+    styleIndex: Int,
+    customColorEnabled: Boolean,
+    onCheckIn: (IdleMicroActionItem) -> Unit,
+    onDecrement: (IdleMicroActionItem) -> Unit,
+    onCycleLayout: () -> Unit,
+    onCycleStyle: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // 左侧紧凑大钟
+        Column(
+            modifier = Modifier.weight(if (isLandscape) 0.36f else 0.40f).fillMaxHeight(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(metaLine, color = theme.metaTextColor, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = "$clockH:$clockM",
+                    color = theme.clockMainColor,
+                    fontSize = if (isLandscape) 64.sp else 44.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-2).sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = "SEC $clockS",
+                    color = theme.clockSecColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+        }
+
+        // 右侧 2 行 × 3 列精致磁贴（5 个动作 + 第 6 格今日奖励卡）
+        Column(
+            modifier = Modifier.weight(if (isLandscape) 0.64f else 0.60f).fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DefaultIdleMicroActions.take(3).forEachIndexed { idx, item ->
+                    AppleTileCell(idx + 1, item, counts[item.id] ?: 0, theme, Modifier.weight(1f).fillMaxHeight(), onCheckIn)
+                }
+            }
+            Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DefaultIdleMicroActions.drop(3).forEachIndexed { idx, item ->
+                    AppleTileCell(idx + 4, item, counts[item.id] ?: 0, theme, Modifier.weight(1f).fillMaxHeight(), onCheckIn)
+                }
+                // 第 6 格：今日微行动收益磁贴
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Brush.linearGradient(theme.progressGradColors))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("今日收益", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Column {
+                        Text("+$todayFocusBonusStr", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                        Text("专注度 · 约¥$todayYuanStr", color = Color.White.copy(alpha = 0.9f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text("共打卡 $totalChecks 次", color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppleTileCell(
+    num: Int,
+    item: IdleMicroActionItem,
+    cnt: Int,
+    theme: IdleMicroTheme,
+    modifier: Modifier,
+    onCheckIn: (IdleMicroActionItem) -> Unit
+) {
+    val done = cnt > 0
+    Column(
+        modifier = modifier
+            .shadow(if (theme.isLight) 4.dp else 8.dp, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (done) theme.rowDoneBg else theme.panelBg)
+            .border(if (done) 1.5.dp else 1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(20.dp))
+            .clickable { onCheckIn(item) }
+            .padding(12.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(22.dp).clip(CircleShape).background(item.accentColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("$num", color = item.accentColor, fontSize = 11.sp, fontWeight = FontWeight.Black)
+            }
+            if (done) {
+                Text("×$cnt", color = theme.doneAccent, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(item.title, color = theme.rowTitleColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${item.durationLabel} · +0.1块", color = theme.rowDurationColor, fontSize = 10.sp)
+        }
+    }
+}
+
+// ==========================================
+// 规格 4：极简杂志竖排大钟（超大艺术双行小时/分钟 + 右侧极简线条列表）
+// ==========================================
+@Composable
+private fun IdleLayoutEditorialVerticalClock(
+    theme: IdleMicroTheme,
+    clockH: String,
+    clockM: String,
+    clockS: String,
+    metaLine: String,
+    counts: Map<String, Int>,
+    totalChecks: Int,
+    todayFocusBonusStr: String,
+    todayYuanStr: String,
+    fingerState: IdleFingerDetectState,
+    isLandscape: Boolean,
+    layoutIndex: Int,
+    styleIndex: Int,
+    customColorEnabled: Boolean,
+    onCheckIn: (IdleMicroActionItem) -> Unit,
+    onDecrement: (IdleMicroActionItem) -> Unit,
+    onCycleLayout: () -> Unit,
+    onCycleStyle: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(0.40f).fillMaxHeight(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(metaLine, color = theme.metaTextColor, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Column(verticalArrangement = Arrangement.spacedBy((-14).dp)) {
+                Text(clockH, color = theme.clockMainColor, fontSize = if (isLandscape) 86.sp else 64.sp, fontWeight = FontWeight.Black, lineHeight = if (isLandscape) 84.sp else 62.sp)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(clockM, color = theme.clockSecColor, fontSize = if (isLandscape) 86.sp else 64.sp, fontWeight = FontWeight.Black, lineHeight = if (isLandscape) 84.sp else 62.sp)
+                    Text(":$clockS", color = theme.metaTextColor, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 14.dp, start = 4.dp))
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("今日累计 +$todayFocusBonusStr 专注度 · 约 ¥$todayYuanStr", color = theme.statSubColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(0.60f)
+                .fillMaxHeight()
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DefaultIdleMicroActions.forEachIndexed { idx, item ->
+                val cnt = counts[item.id] ?: 0
+                val done = cnt > 0
                 Row(
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (done) theme.rowDoneBg else Color.Transparent)
+                        .border(1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(14.dp))
+                        .clickable { onCheckIn(item) }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        Text("0${idx + 1}", color = item.accentColor, fontSize = 15.sp, fontWeight = FontWeight.Black)
+                        Column {
+                            Text(item.title, color = theme.rowTitleColor, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${item.durationLabel} · +0.1 专注度", color = theme.rowDurationColor, fontSize = 10.sp)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(if (done) theme.doneAccent else Color.Transparent)
+                            .border(2.dp, if (done) theme.doneAccent else item.accentColor, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (done) "$cnt" else "",
+                            color = theme.doneCheckInk,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==========================================
+// 规格 5：手势交互大按钮版（专为摄像头比 1~5 手势打造，远看清晰醒目）
+// ==========================================
+@Composable
+private fun IdleLayoutGestureBigButtons(
+    theme: IdleMicroTheme,
+    clockH: String,
+    clockM: String,
+    clockS: String,
+    metaLine: String,
+    counts: Map<String, Int>,
+    totalChecks: Int,
+    todayFocusBonusStr: String,
+    todayYuanStr: String,
+    fingerState: IdleFingerDetectState,
+    isLandscape: Boolean,
+    layoutIndex: Int,
+    styleIndex: Int,
+    customColorEnabled: Boolean,
+    onCheckIn: (IdleMicroActionItem) -> Unit,
+    onDecrement: (IdleMicroActionItem) -> Unit,
+    onCycleLayout: () -> Unit,
+    onCycleStyle: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        // 顶部状态大条：时间 + 收益 + 镜头实时识别进度
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(theme.panelBg)
+                .border(1.dp, theme.panelBorder, RoundedCornerShape(18.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("$clockH:$clockM:$clockS", color = theme.clockMainColor, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                Text(metaLine, color = theme.metaTextColor, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(theme.badgeBg)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Text("今日 +$todayFocusBonusStr 专注度 (¥$todayYuanStr)", color = theme.badgeText, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+
+        // 中部：5 个超大醒目手势编号卡片
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            DefaultIdleMicroActions.forEachIndexed { idx, item ->
+                val num = idx + 1
+                val cnt = counts[item.id] ?: 0
+                val done = cnt > 0
+                val isFingerTargeting = fingerState.active && fingerState.detectedFingers == num
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .shadow(if (isFingerTargeting) 12.dp else 4.dp, RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(if (isFingerTargeting) item.accentColor.copy(alpha = 0.22f) else if (done) theme.rowDoneBg else theme.panelBg)
+                        .border(
+                            width = if (isFingerTargeting) 2.5.dp else if (done) 1.5.dp else 1.dp,
+                            color = if (isFingerTargeting) item.accentColor else if (done) theme.rowDoneBorder else theme.panelBorder,
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                        .clickable { onCheckIn(item) }
+                        .padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(theme.pillBg)
-                            .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
-                            .clickable(onClick = onCycleStyle)
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .background(item.accentColor)
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
                     ) {
-                        Text(
-                            "换皮肤 ${styleIndex + 1}/${IdleMicroThemes.size}",
-                            color = theme.clockSecColor,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("比 $num 指", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
                     }
+                    Text(
+                        text = item.title,
+                        color = theme.rowTitleColor,
+                        fontSize = if (isLandscape) 14.sp else 12.sp,
+                        fontWeight = FontWeight.Black,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (done) "今日已做 $cnt 次" else "+0.1 专注度",
+                        color = if (done) theme.doneAccent else theme.rowDurationColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
+        }
+
+        // 底部控制条
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, onCycleLayout, onCycleStyle)
+            Text("总打卡 $totalChecks 次", color = theme.metaTextColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -756,7 +1499,7 @@ private fun IdleActionCardPanel(
             .clip(RoundedCornerShape(24.dp))
             .background(theme.panelBg)
             .border(1.dp, theme.panelBorder, RoundedCornerShape(24.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
@@ -765,31 +1508,32 @@ private fun IdleActionCardPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "空档微行动 · 做完点右侧圆点",
+                text = "空档微行动 · 点圆点或比 1–5 打卡",
                 color = theme.panelHeaderColor,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = if (totalChecks > 0) "今日 +$totalChecks" else "0 / 5",
-                color = if (totalChecks > 0) theme.doneAccent else theme.metaTextColor,
+                text = "${DefaultIdleMicroActions.count { (counts[it.id] ?: 0) > 0 }} / ${DefaultIdleMicroActions.size}",
+                color = theme.clockSecColor,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Black
+                fontWeight = FontWeight.ExtraBold
             )
         }
 
         Column(
             modifier = Modifier
+                .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            DefaultIdleMicroActions.forEach { item ->
-                val count = counts[item.id] ?: 0
+            DefaultIdleMicroActions.forEachIndexed { idx, item ->
                 IdleActionRow(
+                    fingerNum = idx + 1,
                     theme = theme,
                     item = item,
-                    count = count,
+                    count = counts[item.id] ?: 0,
                     onCheckIn = { onCheckIn(item) },
                     onDecrement = { onDecrement(item) }
                 )
@@ -800,118 +1544,137 @@ private fun IdleActionCardPanel(
 
 @Composable
 private fun IdleActionRow(
+    fingerNum: Int,
     theme: IdleMicroTheme,
     item: IdleMicroActionItem,
     count: Int,
     onCheckIn: () -> Unit,
     onDecrement: () -> Unit
 ) {
-    var justTapped by remember { mutableStateOf(false) }
-    LaunchedEffect(justTapped) {
-        if (justTapped) {
+    var justChecked by remember { mutableStateOf(false) }
+    LaunchedEffect(justChecked) {
+        if (justChecked) {
             delay(220L)
-            justTapped = false
+            justChecked = false
         }
     }
     val dotScale by animateFloatAsState(
-        targetValue = if (justTapped) 1.22f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 450f),
+        targetValue = if (justChecked) 1.24f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
         label = "dotScale"
     )
+    val done = count > 0
     val rowBg by animateColorAsState(
-        targetValue = if (count > 0) theme.rowDoneBg else theme.rowBg,
+        targetValue = if (done) theme.rowDoneBg else theme.rowBg,
         label = "rowBg"
     )
-    val rowBorder by animateColorAsState(
-        targetValue = if (count > 0) theme.rowDoneBorder else theme.rowBorder,
+    val borderCol by animateColorAsState(
+        targetValue = if (done) theme.rowDoneBorder else theme.rowBorder,
         label = "rowBorder"
     )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(15.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(rowBg)
-            .border(1.dp, rowBorder, RoundedCornerShape(15.dp))
-            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+            .border(1.dp, borderCol, RoundedCornerShape(16.dp))
+            .clickable {
+                justChecked = true
+                onCheckIn()
+            }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(
-            modifier = Modifier
-                .width(4.dp)
-                .height(26.dp)
-                .clip(RoundedCornerShape(50))
-                .background(if (count > 0) theme.doneAccent else item.accentColor)
-        )
-
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(item.accentColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = item.title,
-                    color = theme.rowTitleColor,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = item.durationLabel,
-                    color = theme.rowDurationColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
+                    text = "$fingerNum",
+                    color = item.accentColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black
                 )
             }
-            if (count > 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "今日已完成 $count 次",
-                        color = theme.doneAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = item.title,
+                        color = theme.rowTitleColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "撤销",
-                        color = theme.metaTextColor,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable(onClick = onDecrement)
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                        text = "（${item.durationLabel}）",
+                        color = theme.rowDurationColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
                     )
+                }
+                if (done) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "今日已完成 $count 次 · +${String.format(Locale.US, "%.1f", count * 0.1f)} 专注度",
+                            color = theme.doneAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "撤销",
+                            color = theme.rowDurationColor,
+                            fontSize = 10.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable(onClick = onDecrement)
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
         }
 
+        // 右侧精致打卡圆点
         Box(
             modifier = Modifier
-                .size(32.dp)
+                .size(34.dp)
                 .scale(dotScale)
                 .clip(CircleShape)
-                .background(if (count > 0) theme.doneAccent else item.softBgColor)
+                .background(if (done) theme.doneAccent else item.softBgColor)
                 .border(
                     width = 2.dp,
-                    color = if (count > 0) theme.doneAccent else item.accentColor,
+                    color = if (done) theme.doneAccent else item.accentColor,
                     shape = CircleShape
                 )
                 .clickable {
-                    justTapped = true
+                    justChecked = true
                     onCheckIn()
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (count > 0) {
+            if (done) {
                 Text(
                     text = "✓",
                     color = theme.doneCheckInk,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Black
                 )
             } else {

@@ -300,6 +300,8 @@ fun FocusFlowApp() {
     var weatherText by remember { mutableStateOf(WangduWeatherHelper.loadCached(context)) }
     val syncedNowMs = rememberSyncedClockNowMs()
     var deepWorkRecords by remember { mutableStateOf(DeepWorkStore.loadAll(context)) }
+    var rewardRedemptions by remember { mutableStateOf(FocusRewardStore.loadRecords(context)) }
+    var rewardThemeIndex by remember { mutableIntStateOf(FocusRewardStore.loadThemeIndex(context)) }
     var weekGoal by remember { mutableIntStateOf(DeepWorkStore.loadWeekGoal(context)) }
     val todayKey = DeepWorkStore.todayKey()
     val todayCompletedIds = deepWorkRecords[todayKey]?.completedEventIds ?: emptySet()
@@ -794,6 +796,15 @@ fun FocusFlowApp() {
                 val tp = ClockTickPreset.entries[focusSettings.tickSoundIndex.coerceIn(0, ClockTickPreset.entries.lastIndex)]
                 toastMessage = "$prefix：${if (nextTick) "开启" else "关闭"} ${tp.displayName}"
             }
+            TouchAction.OPEN_REWARD_STORE -> {
+                if (selectedTab == 4) {
+                    selectedTab = 2
+                    toastMessage = "$prefix：返回专注时钟"
+                } else {
+                    selectedTab = 4
+                    toastMessage = "$prefix：打开专注奖励兑换表"
+                }
+            }
         }
     }
 
@@ -808,11 +819,35 @@ fun FocusFlowApp() {
     val showIdleMicroScreen = isIdleClockMode && !idleMicroDismissed
     var idleMicroDateKey by remember { mutableStateOf(IdleMicroActionStore.todayKey()) }
     var idleMicroCounts by remember { mutableStateOf(IdleMicroActionStore.loadTodayCounts(context)) }
+    var totalMicroChecks by remember { mutableIntStateOf(IdleMicroActionStore.loadAllTimeTotalChecks(context)) }
+    var idleAutoUndo by remember { mutableStateOf<IdleAutoCheckUndo?>(null) }
+    var idleAutoUndoRemainSec by remember { mutableIntStateOf(0) }
+    var activityLifecycleActive by remember { mutableStateOf(true) }
+
     LaunchedEffect(syncedNowMs / 60_000L) {
         val curKey = IdleMicroActionStore.todayKey()
         if (curKey != idleMicroDateKey) {
             idleMicroDateKey = curKey
             idleMicroCounts = IdleMicroActionStore.loadTodayCounts(context)
+            totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+        }
+    }
+
+    // 手势自动打卡后的 5 秒撤回倒计时
+    LaunchedEffect(idleAutoUndo?.createdAtMs) {
+        val pending = idleAutoUndo
+        if (pending == null) {
+            idleAutoUndoRemainSec = 0
+        } else {
+            for (sec in 5 downTo 1) {
+                idleAutoUndoRemainSec = sec
+                delay(1000L)
+                if (idleAutoUndo?.createdAtMs != pending.createdAtMs) return@LaunchedEffect
+            }
+            if (idleAutoUndo?.createdAtMs == pending.createdAtMs) {
+                idleAutoUndo = null
+                idleAutoUndoRemainSec = 0
+            }
         }
     }
 
@@ -909,14 +944,64 @@ fun FocusFlowApp() {
         }
     }
 
+    // 喝水微行动界面专属：1~5 指摄像头手势识别（仅在喝水界面显示且开启开关时激活）
+    val onIdleFingerConfirmedState = rememberUpdatedState<(Int) -> Unit> { fingerCount ->
+        val item = DefaultIdleMicroActions.getOrNull(fingerCount - 1) ?: return@rememberUpdatedState
+        val nextCount = (idleMicroCounts[item.id] ?: 0) + 1
+        val nextMap = idleMicroCounts.toMutableMap().apply { put(item.id, nextCount) }
+        idleMicroCounts = nextMap
+        IdleMicroActionStore.saveTodayCounts(context, nextMap)
+        totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+        idleAutoUndo = IdleAutoCheckUndo(fingerCount = fingerCount, item = item)
+        if (focusSettings.pokeFeedbackVibrate) {
+            VibrationHelper.vibrateCustom(
+                context = context,
+                durationMs = 55,
+                gapMs = 30,
+                count = 1,
+                amplitudePercent = focusSettings.vibrateAmplitude
+            )
+        }
+        toastMessage = "手势[$fingerCount] 已自动打卡「${item.title}」+0.1专注度（5秒内可撤回）"
+    }
+
+    val idleFingerDetector = remember {
+        IdleFingerCameraDetector(context) { fingerCount ->
+            onIdleFingerConfirmedState.value.invoke(fingerCount)
+        }
+    }
+    val idleFingerState by idleFingerDetector.state.collectAsState()
+
+    val idleFingerCamPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            updateSettings(focusSettings.copy(idleFingerCameraEnabled = true))
+            toastMessage = "喝水页手指识别摄像头已开启"
+        } else {
+            updateSettings(focusSettings.copy(idleFingerCameraEnabled = false))
+            idleFingerDetector.setActive(false)
+            toastMessage = "未获得摄像头权限，无法开启喝水页手指识别"
+        }
+    }
+
+    val idleFingerCamShouldRun = activityLifecycleActive &&
+        selectedTab == 2 &&
+        showIdleMicroScreen &&
+        focusSettings.idleFingerCameraEnabled
+
+    // 统一协调前置摄像头占用：喝水页手指识别优先，避免与隔空挥手发生 Camera2 冲突
     LaunchedEffect(
+        idleFingerCamShouldRun,
+        focusSettings.idleFingerCameraEnabled,
         focusSettings.airWaveEnabled,
         focusSettings.airWaveSensitivity,
         focusSettings.airWaveFlipHorizontal,
         focusSettings.airWaveProximityGuard,
         rootGranted
     ) {
-        if (focusSettings.airWaveEnabled) {
+        if (idleFingerCamShouldRun) {
+            airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
             var hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
             if (!hasCam && rootGranted) {
@@ -925,12 +1010,29 @@ fun FocusFlowApp() {
                     PackageManager.PERMISSION_GRANTED
             }
             if (hasCam) {
-                airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
+                idleFingerDetector.setActive(true)
             } else {
-                cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                idleFingerDetector.setActive(false)
+                idleFingerCamPermLauncher.launch(Manifest.permission.CAMERA)
             }
         } else {
-            airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
+            idleFingerDetector.setActive(false)
+            if (focusSettings.airWaveEnabled) {
+                var hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (!hasCam && rootGranted) {
+                    RootAutomationHelper.grantCameraPermissionWithRoot(context.packageName)
+                    hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                }
+                if (hasCam) {
+                    airWaveDetector.updateConfig(true, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
+                } else {
+                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                }
+            } else {
+                airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
+            }
         }
     }
 
@@ -944,7 +1046,7 @@ fun FocusFlowApp() {
     LaunchedEffect(focusSettings.motionEnabled, focusSettings.motionSensitivity) {
         motionDetector.updateConfig(focusSettings.motionEnabled, focusSettings.motionSensitivity)
     }
-    DisposableEffect(context, motionDetector, airWaveDetector) {
+    DisposableEffect(context, motionDetector, airWaveDetector, idleFingerDetector) {
         val act = context as? MainActivity
         act?.onTouchActivityState = { touching ->
             motionDetector.onScreenTouchActive(touching)
@@ -954,7 +1056,9 @@ fun FocusFlowApp() {
             motionDetector.onScreenTouchMove()
         }
         act?.onActivityLifecycleActive = { active ->
+            activityLifecycleActive = active
             airWaveDetector.setLifecycleActive(active)
+            if (!active) idleFingerDetector.setActive(false)
         }
         onDispose {
             act?.onTouchActivityState = null
@@ -962,6 +1066,7 @@ fun FocusFlowApp() {
             act?.onActivityLifecycleActive = null
             motionDetector.stopListening()
             airWaveDetector.release()
+            idleFingerDetector.release()
         }
     }
 
@@ -1110,6 +1215,12 @@ fun FocusFlowApp() {
                 schedulePeekOpen = false
                 selectedTab = 3
                 toastMessage = "语音指令：打开深度工作周记分板"
+                true
+            }
+            hasAny("奖励", "兑换", "奖品") -> {
+                schedulePeekOpen = false
+                selectedTab = 4
+                toastMessage = "语音指令：打开专注奖励兑换表"
                 true
             }
             hasAny("返回", "回主页") -> {
@@ -1268,6 +1379,52 @@ fun FocusFlowApp() {
                     DeepWorkStore.saveWeekGoal(context, nextGoal)
                 }
             )
+            4 -> FocusRewardScreen(
+                deepWorkRecords = deepWorkRecords,
+                redemptions = rewardRedemptions,
+                totalMicroChecks = totalMicroChecks,
+                todayMicroChecks = idleMicroCounts.values.sum(),
+                themeIndex = rewardThemeIndex,
+                bottomPad = if (dockVisible) 96.dp else 20.dp,
+                onSelectTheme = { idx ->
+                    rewardThemeIndex = idx
+                    FocusRewardStore.saveThemeIndex(context, idx)
+                    toastMessage = "奖励页已切换皮肤：${RewardStoreThemes[idx.coerceIn(0, RewardStoreThemes.lastIndex)].name}"
+                },
+                onRedeem = { item ->
+                    val totalEarnedTenths = deepWorkRecords.values.sumOf { it.completedHours.size } * 10 + totalMicroChecks
+                    val totalSpentTenths = rewardRedemptions.sumOf { it.cost } * 10
+                    val balanceTenths = (totalEarnedTenths - totalSpentTenths).coerceAtLeast(0)
+                    val needTenths = item.cost * 10
+                    if (balanceTenths < needTenths) {
+                        val gapTenths = needTenths - balanceTenths
+                        toastMessage = "还差 ${formatTenths(gapTenths)} 个专注度就能兑换「${item.title}」"
+                    } else {
+                        val rec = FocusRewardStore.createRecord(item)
+                        val updated = listOf(rec) + rewardRedemptions
+                        rewardRedemptions = updated
+                        FocusRewardStore.saveRecords(context, updated)
+                        if (focusSettings.pokeFeedbackVibrate) {
+                            VibrationHelper.vibrateCustom(
+                                context = context,
+                                durationMs = 65,
+                                gapMs = 45,
+                                count = 2,
+                                amplitudePercent = focusSettings.vibrateAmplitude
+                            )
+                        }
+                        val remainTenths = (balanceTenths - needTenths).coerceAtLeast(0)
+                        toastMessage = "已兑换「${item.title}」(-${item.cost}块) · 剩余 ${formatTenths(remainTenths)} 专注度"
+                    }
+                },
+                onUndoRedemption = { rec ->
+                    val updated = rewardRedemptions.filterNot { it.id == rec.id }
+                    rewardRedemptions = updated
+                    FocusRewardStore.saveRecords(context, updated)
+                    toastMessage = "已撤销「${rec.title}」，退回 +${rec.cost} 个专注块"
+                },
+                onGoScoreboard = { selectedTab = 3 }
+            )
             else -> FocusScreen(
                 timerState = timerState,
                 styleConfigs = styleConfigs,
@@ -1329,6 +1486,14 @@ fun FocusFlowApp() {
                 },
                 showIdleMicroScreen = showIdleMicroScreen,
                 idleMicroStyleIndex = focusSettings.idleMicroStyleIndex,
+                idleMicroLayoutIndex = focusSettings.idleMicroLayoutIndex,
+                idleCustomColorEnabled = focusSettings.idleCustomColorEnabled,
+                idleCustomBgHue = focusSettings.idleCustomBgHue,
+                idleCustomBgLightness = focusSettings.idleCustomBgLightness,
+                idleCustomAccentHue = focusSettings.idleCustomAccentHue,
+                idleFingerState = idleFingerState,
+                idleAutoUndo = idleAutoUndo,
+                idleAutoUndoRemainSec = idleAutoUndoRemainSec,
                 isIdleClockMode = isIdleClockMode,
                 idleMicroCounts = idleMicroCounts,
                 onIdleMicroCheckIn = { item ->
@@ -1336,6 +1501,7 @@ fun FocusFlowApp() {
                     val nextMap = idleMicroCounts.toMutableMap().apply { put(item.id, nextCount) }
                     idleMicroCounts = nextMap
                     IdleMicroActionStore.saveTodayCounts(context, nextMap)
+                    totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
                     if (focusSettings.pokeFeedbackVibrate) {
                         VibrationHelper.vibrateCustom(
                             context = context,
@@ -1345,7 +1511,7 @@ fun FocusFlowApp() {
                             amplitudePercent = focusSettings.vibrateAmplitude
                         )
                     }
-                    toastMessage = "已完成「${item.title}」· 今日第 $nextCount 次"
+                    toastMessage = "已完成「${item.title}」+0.1专注度 · 今日第 $nextCount 次"
                 },
                 onIdleMicroDecrement = { item ->
                     val cur = idleMicroCounts[item.id] ?: 0
@@ -1354,6 +1520,23 @@ fun FocusFlowApp() {
                         if (cur <= 1) nextMap.remove(item.id) else nextMap[item.id] = cur - 1
                         idleMicroCounts = nextMap
                         IdleMicroActionStore.saveTodayCounts(context, nextMap)
+                        totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                    }
+                },
+                onUndoIdleAutoCheck = {
+                    val pending = idleAutoUndo
+                    if (pending != null) {
+                        val cur = idleMicroCounts[pending.item.id] ?: 0
+                        if (cur > 0) {
+                            val nextMap = idleMicroCounts.toMutableMap()
+                            if (cur <= 1) nextMap.remove(pending.item.id) else nextMap[pending.item.id] = cur - 1
+                            idleMicroCounts = nextMap
+                            IdleMicroActionStore.saveTodayCounts(context, nextMap)
+                            totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                        }
+                        idleAutoUndo = null
+                        idleAutoUndoRemainSec = 0
+                        toastMessage = "已撤回「${pending.item.title}」自动打卡"
                     }
                 },
                 onDismissIdleMicro = {
@@ -1364,8 +1547,13 @@ fun FocusFlowApp() {
                 },
                 onCycleIdleMicroStyle = {
                     val nextStyle = (focusSettings.idleMicroStyleIndex + 1) % IdleMicroThemes.size
-                    updateSettings(focusSettings.copy(idleMicroStyleIndex = nextStyle))
-                    toastMessage = "已切换空档皮肤：${IdleMicroThemes[nextStyle].name}"
+                    updateSettings(focusSettings.copy(idleMicroStyleIndex = nextStyle, idleCustomColorEnabled = false))
+                    toastMessage = "已切换喝水页配色：${IdleMicroThemes[nextStyle].name}"
+                },
+                onCycleIdleMicroLayout = {
+                    val nextLayout = (focusSettings.idleMicroLayoutIndex + 1) % IdleMicroLayoutSpecs.size
+                    updateSettings(focusSettings.copy(idleMicroLayoutIndex = nextLayout))
+                    toastMessage = "已切换喝水页规格：${IdleMicroLayoutSpecs[nextLayout]}"
                 }
             )
         }
@@ -1943,13 +2131,23 @@ fun FocusScreen(
     onSkipPomodoroBreak: () -> Unit = {},
     showIdleMicroScreen: Boolean = false,
     idleMicroStyleIndex: Int = 0,
+    idleMicroLayoutIndex: Int = 0,
+    idleCustomColorEnabled: Boolean = false,
+    idleCustomBgHue: Float = 210f,
+    idleCustomBgLightness: Float = 0.96f,
+    idleCustomAccentHue: Float = 215f,
+    idleFingerState: IdleFingerDetectState = IdleFingerDetectState(),
+    idleAutoUndo: IdleAutoCheckUndo? = null,
+    idleAutoUndoRemainSec: Int = 0,
     isIdleClockMode: Boolean = false,
     idleMicroCounts: Map<String, Int> = emptyMap(),
     onIdleMicroCheckIn: (IdleMicroActionItem) -> Unit = {},
     onIdleMicroDecrement: (IdleMicroActionItem) -> Unit = {},
+    onUndoIdleAutoCheck: () -> Unit = {},
     onDismissIdleMicro: () -> Unit = {},
     onReopenIdleMicro: () -> Unit = {},
-    onCycleIdleMicroStyle: () -> Unit = {}
+    onCycleIdleMicroStyle: () -> Unit = {},
+    onCycleIdleMicroLayout: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("focus_flow_prefs", Context.MODE_PRIVATE) }
@@ -2095,6 +2293,14 @@ fun FocusScreen(
         } else if (showIdleMicroScreen) {
             IdleMicroActionScreen(
                 styleIndex = idleMicroStyleIndex,
+                layoutIndex = idleMicroLayoutIndex,
+                customColorEnabled = idleCustomColorEnabled,
+                customBgHue = idleCustomBgHue,
+                customBgLightness = idleCustomBgLightness,
+                customAccentHue = idleCustomAccentHue,
+                fingerState = idleFingerState,
+                autoUndo = idleAutoUndo,
+                autoUndoRemainSec = idleAutoUndoRemainSec,
                 clockH = clockH,
                 clockM = clockM,
                 clockS = clockS,
@@ -2105,8 +2311,10 @@ fun FocusScreen(
                 bottomPadding = bottomPadding,
                 onCheckIn = onIdleMicroCheckIn,
                 onDecrement = onIdleMicroDecrement,
+                onUndoAutoCheck = onUndoIdleAutoCheck,
                 onDismissToClock = onDismissIdleMicro,
-                onCycleStyle = onCycleIdleMicroStyle
+                onCycleStyle = onCycleIdleMicroStyle,
+                onCycleLayout = onCycleIdleMicroLayout
             )
         } else {
         VerticalPager(
@@ -2986,6 +3194,9 @@ fun BottomCapsuleBar(
         TabPill(selected = selectedTab == 3, onClick = { onSelect(3) }) {
             ScoreboardIcon(active = selectedTab == 3)
         }
+        TabPill(selected = selectedTab == 4, onClick = { onSelect(4) }) {
+            RewardGiftIcon(active = selectedTab == 4)
+        }
         TabPill(selected = false, onClick = onEditClick) {
             EditSlidersIcon()
         }
@@ -3115,6 +3326,50 @@ private fun FocusRingIcon(active: Boolean) {
         val stroke = 2.6.dp.toPx()
         drawArc(Color(0xFFD5D5DA), -90f, 360f, false, style = Stroke(stroke))
         drawArc(activeColor, -90f, 150f, false, style = Stroke(stroke, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+private fun RewardGiftIcon(active: Boolean) {
+    val c = if (active) Color(0xFFD97706) else InkSub
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val sw = 1.6.dp.toPx()
+        // 礼盒下半部
+        drawRoundRect(
+            color = c,
+            topLeft = Offset(size.width * 0.16f, size.height * 0.44f),
+            size = Size(size.width * 0.68f, size.height * 0.44f),
+            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+            style = Stroke(width = sw)
+        )
+        // 礼盒盖子
+        drawRoundRect(
+            color = c,
+            topLeft = Offset(size.width * 0.10f, size.height * 0.26f),
+            size = Size(size.width * 0.80f, size.height * 0.18f),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = Stroke(width = sw)
+        )
+        // 中间丝带竖线
+        drawLine(
+            color = c,
+            start = Offset(size.width * 0.50f, size.height * 0.26f),
+            end = Offset(size.width * 0.50f, size.height * 0.88f),
+            strokeWidth = sw
+        )
+        // 顶部蝴蝶结左/右小圆环
+        drawCircle(
+            color = c,
+            radius = size.width * 0.11f,
+            center = Offset(size.width * 0.37f, size.height * 0.17f),
+            style = Stroke(width = sw * 0.9f)
+        )
+        drawCircle(
+            color = c,
+            radius = size.width * 0.11f,
+            center = Offset(size.width * 0.63f, size.height * 0.17f),
+            style = Stroke(width = sw * 0.9f)
+        )
     }
 }
 
