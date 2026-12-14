@@ -11,7 +11,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -663,10 +665,15 @@ fun IdleMicroActionScreen(
     ambientMeta: AmbientClockMeta,
     weatherText: String,
     counts: Map<String, Int>,
+    lossAversionConfig: LossAversionConfig = LossAversionConfig(),
+    todayEvents: List<CalendarTask> = emptyList(),
+    todayRecord: DeepWorkDayRecord? = null,
+    nowMs: Long = System.currentTimeMillis(),
     isLandscape: Boolean,
     bottomPadding: Dp,
     onCheckIn: (IdleMicroActionItem) -> Unit,
     onDecrement: (IdleMicroActionItem) -> Unit,
+    onUpdateLossAversionConfig: (LossAversionConfig) -> Unit = {},
     onUndoAutoCheck: () -> Unit = {},
     onDismissToClock: () -> Unit,
     onCycleStyle: () -> Unit = {},
@@ -687,6 +694,8 @@ fun IdleMicroActionScreen(
     val categoryProgress = (doneCategories.toFloat() / DefaultIdleMicroActions.size.toFloat()).coerceIn(0f, 1f)
 
     // 左下角“换规格 / 配色”按钮 10 秒自动隐藏，点击屏幕任意处立即重新显示
+    var editingTargetItem by remember { mutableStateOf<IdleMicroActionItem?>(null) }
+    var showLossControlDialog by remember { mutableStateOf(false) }
     var pillsVisible by remember { mutableStateOf(true) }
     var pillsTouchTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(pillsTouchTick, pillsVisible) {
@@ -772,6 +781,8 @@ fun IdleMicroActionScreen(
                 clockS = clockS,
                 metaLine = metaLine,
                 counts = counts,
+                lossAversionConfig = lossAversionConfig,
+                nowMs = nowMs,
                 totalChecks = totalChecks,
                 todayFocusBonusStr = todayFocusBonusStr,
                 todayYuanStr = todayYuanStr,
@@ -782,6 +793,8 @@ fun IdleMicroActionScreen(
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = onCheckIn,
+                onLongPressItem = { editingTargetItem = it },
+                onOpenLossControl = { showLossControlDialog = true },
                 onDecrement = onDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
@@ -850,6 +863,31 @@ fun IdleMicroActionScreen(
                 onDecrement = onDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
+            )
+        }
+
+        editingTargetItem?.let { item ->
+            HabitTargetEditDialog(
+                item = item,
+                currentTarget = lossAversionConfig.targets[item.id] ?: 0,
+                onDismiss = { editingTargetItem = null },
+                onSave = { nextTarget ->
+                    val nextMap = lossAversionConfig.targets.toMutableMap()
+                    nextMap[item.id] = nextTarget
+                    onUpdateLossAversionConfig(lossAversionConfig.copy(targets = nextMap))
+                    editingTargetItem = null
+                }
+            )
+        }
+        if (showLossControlDialog) {
+            LossAversionControlDialog(
+                counts = counts,
+                config = lossAversionConfig,
+                todayEvents = todayEvents,
+                todayRecord = todayRecord,
+                nowMs = nowMs,
+                onUpdateConfig = onUpdateLossAversionConfig,
+                onDismiss = { showLossControlDialog = false }
             )
         }
 
@@ -1302,6 +1340,8 @@ private fun IdleLayoutAppleTiles(
     clockS: String,
     metaLine: String,
     counts: Map<String, Int>,
+    lossAversionConfig: LossAversionConfig = LossAversionConfig(),
+    nowMs: Long = System.currentTimeMillis(),
     totalChecks: Int,
     todayFocusBonusStr: String,
     todayYuanStr: String,
@@ -1312,10 +1352,15 @@ private fun IdleLayoutAppleTiles(
     styleIndex: Int,
     customColorEnabled: Boolean,
     onCheckIn: (IdleMicroActionItem) -> Unit,
+    onLongPressItem: (IdleMicroActionItem) -> Unit = {},
+    onOpenLossControl: () -> Unit = {},
     onDecrement: (IdleMicroActionItem) -> Unit,
     onCycleLayout: () -> Unit,
     onCycleStyle: () -> Unit
 ) {
+    val todayKey = remember(nowMs / 60_000L) { LossAversionStore.todayKey(nowMs) }
+    val isExemptToday = LossAversionStore.isTodayExempt(lossAversionConfig, todayKey)
+    val (missCount, pendingPenaltyTenths) = LossAversionStore.calcPendingMicroPenaltyTenths(counts, lossAversionConfig, todayKey)
     Row(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1367,60 +1412,98 @@ private fun IdleLayoutAppleTiles(
             }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
         }
 
-        // 右侧 2 行 × 3 列精致大字磁贴（5 个动作 + 第 6 格放大今日收益蓝卡）
+        // 右侧 2 行 × 3 列：5 个红→橙→黄→绿损失厌恶渐变方块 + 第 6 格待扣/免罚控制卡
         Column(
             modifier = Modifier.weight(if (isLandscape) 0.61f else 0.58f).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DefaultIdleMicroActions.take(3).forEachIndexed { idx, item ->
-                    AppleTileCell(idx + 1, item, counts[item.id] ?: 0, theme, isLandscape, Modifier.weight(1f).fillMaxHeight(), onCheckIn)
+                    AppleTileCell(
+                        num = idx + 1,
+                        item = item,
+                        cnt = counts[item.id] ?: 0,
+                        target = lossAversionConfig.targets[item.id] ?: 0,
+                        isExemptToday = isExemptToday,
+                        isLandscape = isLandscape,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onCheckIn = onCheckIn,
+                        onLongPress = onLongPressItem
+                    )
                 }
             }
             Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DefaultIdleMicroActions.drop(3).forEachIndexed { idx, item ->
-                    AppleTileCell(idx + 4, item, counts[item.id] ?: 0, theme, isLandscape, Modifier.weight(1f).fillMaxHeight(), onCheckIn)
+                    AppleTileCell(
+                        num = idx + 4,
+                        item = item,
+                        cnt = counts[item.id] ?: 0,
+                        target = lossAversionConfig.targets[item.id] ?: 0,
+                        isExemptToday = isExemptToday,
+                        isLandscape = isLandscape,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onCheckIn = onCheckIn,
+                        onLongPress = onLongPressItem
+                    )
                 }
-                // 第 6 格：今日微行动收益磁贴（放大 +0.X 与文字）
+                // 第 6 格：损失厌恶待扣总览 + 一键进入请假免罚日/规则设置
+                val sixthGrad = when {
+                    isExemptToday -> listOf(Color(0xFF0369A1), Color(0xFF0284C7))
+                    pendingPenaltyTenths == 0 -> listOf(Color(0xFF15803D), Color(0xFF16A34A))
+                    else -> listOf(Color(0xFF991B1B), Color(0xFFB91C1C))
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .shadow(6.dp, RoundedCornerShape(22.dp))
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Brush.linearGradient(theme.progressGradColors))
-                        .padding(14.dp),
+                        .background(Brush.linearGradient(sixthGrad))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                        .clickable(onClick = onOpenLossControl)
+                        .padding(13.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "今日收益",
+                        text = when {
+                            isExemptToday -> "今日免罚日"
+                            pendingPenaltyTenths == 0 -> "今日全部达标"
+                            else -> "今晚预计扣币"
+                        },
                         color = Color.White.copy(alpha = 0.92f),
-                        fontSize = if (isLandscape) 15.sp else 13.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = if (isLandscape) 13.sp else 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "+$todayFocusBonusStr",
+                            text = when {
+                                isExemptToday -> "免罚 0 币"
+                                pendingPenaltyTenths == 0 -> "安全 ✓"
+                                else -> "-${formatTenths(pendingPenaltyTenths)}"
+                            },
                             color = Color.White,
-                            fontSize = if (isLandscape) 38.sp else 28.sp,
+                            fontSize = if (isLandscape) 32.sp else 24.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = (-1).sp,
                             maxLines = 1,
                             softWrap = false
                         )
                         Text(
-                            text = "专注币 · 约¥$todayYuanStr",
-                            color = Color.White.copy(alpha = 0.94f),
-                            fontSize = if (isLandscape) 13.sp else 11.sp,
+                            text = "今日 +$todayFocusBonusStr 币" + if (missCount > 0 && !isExemptToday) " · 差${missCount}次" else "",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = if (isLandscape) 12.sp else 10.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     Text(
-                        text = "共打卡 $totalChecks 次",
+                        text = "点此设免罚 / 规则",
                         color = Color.White.copy(alpha = 0.88f),
-                        fontSize = if (isLandscape) 12.sp else 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = if (isLandscape) 11.sp else 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
                     )
                 }
             }
@@ -1428,68 +1511,118 @@ private fun IdleLayoutAppleTiles(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppleTileCell(
     num: Int,
     item: IdleMicroActionItem,
     cnt: Int,
-    theme: IdleMicroTheme,
+    target: Int,
+    isExemptToday: Boolean,
     isLandscape: Boolean,
     modifier: Modifier,
-    onCheckIn: (IdleMicroActionItem) -> Unit
+    onCheckIn: (IdleMicroActionItem) -> Unit,
+    onLongPress: (IdleMicroActionItem) -> Unit
 ) {
-    val done = cnt > 0
+    val bgColor = habitProgressColor(cnt, target)
+    val miss = if (target > 0) (target - cnt).coerceAtLeast(0) else 0
+    val penaltyTenths = miss * LossAversionStore.MICRO_PENALTY_TENTHS_PER_MISS
+    val progress = if (target > 0) (cnt.toFloat() / target.toFloat()).coerceIn(0f, 1f) else 1f
     Column(
         modifier = modifier
-            .shadow(if (theme.isLight) 4.dp else 8.dp, RoundedCornerShape(22.dp))
+            .shadow(6.dp, RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp))
-            .background(if (done) theme.rowDoneBg else theme.panelBg)
-            .border(if (done) 2.dp else 1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(22.dp))
-            .clickable { onCheckIn(item) }
+            .background(Brush.verticalGradient(listOf(bgColor, bgColor.copy(alpha = 0.82f))))
+            .border(1.5.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
+            .combinedClickable(
+                onClick = { onCheckIn(item) },
+                onLongClick = { onLongPress(item) }
+            )
             .padding(13.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
                 modifier = Modifier
-                    .size(if (isLandscape) 30.dp else 26.dp)
+                    .size(if (isLandscape) 26.dp else 22.dp)
                     .clip(CircleShape)
-                    .background(item.accentColor.copy(alpha = 0.18f)),
+                    .background(Color.White.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "$num",
-                    color = item.accentColor,
-                    fontSize = if (isLandscape) 16.sp else 13.sp,
+                    color = Color.White,
+                    fontSize = if (isLandscape) 14.sp else 12.sp,
                     fontWeight = FontWeight.Black
                 )
             }
-            if (done) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(theme.doneAccent.copy(alpha = 0.16f))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text("✓ ×$cnt", color = theme.doneAccent, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.26f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = when {
+                        target <= 0 -> "不考核"
+                        miss == 0 -> "✓ 安全"
+                        isExemptToday -> "免罚日"
+                        else -> "-${formatTenths(penaltyTenths)}"
+                    },
+                    color = Color.White,
+                    fontSize = if (isLandscape) 11.sp else 10.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1
+                )
             }
         }
         Text(
             text = item.title,
-            color = theme.rowTitleColor,
-            fontSize = if (isLandscape) 19.sp else 15.sp,
-            lineHeight = if (isLandscape) 23.sp else 19.sp,
+            color = Color.White,
+            fontSize = if (isLandscape) 18.sp else 14.sp,
+            lineHeight = if (isLandscape) 21.sp else 18.sp,
             fontWeight = FontWeight.Black,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-        Text(
-            text = item.durationLabel,
-            color = theme.rowDurationColor,
-            fontSize = if (isLandscape) 14.sp else 12.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (target > 0) "$cnt / $target 次" else "已做 $cnt 次",
+                    color = Color.White,
+                    fontSize = if (isLandscape) 14.sp else 12.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "长按设次数",
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 9.sp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.24f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.92f))
+                )
+            }
+        }
     }
 }
 

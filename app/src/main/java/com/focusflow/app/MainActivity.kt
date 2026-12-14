@@ -1958,22 +1958,40 @@ fun FocusFlowApp() {
                 idleAutoUndoRemainSec = idleAutoUndoRemainSec,
                 isIdleClockMode = isIdleClockMode,
                 idleMicroCounts = idleMicroCounts,
+                lossAversionConfig = lossAversionConfig,
+                todayCalendarEvents = calendarEvents,
+                todayDeepWorkRecord = deepWorkRecords[LossAversionStore.todayKey(syncedNowMs)],
+                onUpdateLossAversionConfig = { nextCfg ->
+                    lossAversionConfig = nextCfg
+                    LossAversionStore.saveConfig(context, nextCfg)
+                },
                 onIdleMicroCheckIn = { item ->
-                    val nextCount = (idleMicroCounts[item.id] ?: 0) + 1
-                    val nextMap = idleMicroCounts.toMutableMap().apply { put(item.id, nextCount) }
-                    idleMicroCounts = nextMap
-                    IdleMicroActionStore.saveTodayCounts(context, nextMap)
-                    totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
-                    // 手动点击喝水等微行动卡片同样弹出 15 秒顶部一键撤回条，不弹 Toast 遮挡
-                    idleAutoUndo = IdleAutoCheckUndo(fingerCount = 0, item = item)
-                    if (focusSettings.pokeFeedbackVibrate) {
-                        VibrationHelper.vibrateCustom(
-                            context = context,
-                            durationMs = 40,
-                            gapMs = 25,
-                            count = 1,
-                            amplitudePercent = focusSettings.vibrateAmplitude
-                        )
+                    val remSec = LossAversionStore.cooldownRemainingSec(
+                        context = context,
+                        actionId = item.id,
+                        cooldownMinutes = lossAversionConfig.cooldownMinutes
+                    )
+                    if (remSec > 0) {
+                        val m = remSec / 60
+                        val sec = remSec % 60
+                        toastMessage = "「${item.title}」防刷冷却中，还剩 ${m}分${sec}秒"
+                    } else {
+                        val nextCount = (idleMicroCounts[item.id] ?: 0) + 1
+                        val nextMap = idleMicroCounts.toMutableMap().apply { put(item.id, nextCount) }
+                        idleMicroCounts = nextMap
+                        IdleMicroActionStore.saveTodayCounts(context, nextMap)
+                        totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                        LossAversionStore.recordCheckTimestamp(context, item.id)
+                        idleAutoUndo = IdleAutoCheckUndo(fingerCount = 0, item = item)
+                        if (focusSettings.pokeFeedbackVibrate) {
+                            VibrationHelper.vibrateCustom(
+                                context = context,
+                                durationMs = 40,
+                                gapMs = 25,
+                                count = 1,
+                                amplitudePercent = focusSettings.vibrateAmplitude
+                            )
+                        }
                     }
                 },
                 onIdleMicroDecrement = { item ->
@@ -2751,6 +2769,10 @@ fun FocusScreen(
     idleAutoUndoRemainSec: Int = 0,
     isIdleClockMode: Boolean = false,
     idleMicroCounts: Map<String, Int> = emptyMap(),
+    lossAversionConfig: LossAversionConfig = LossAversionConfig(),
+    todayCalendarEvents: List<CalendarTask> = emptyList(),
+    todayDeepWorkRecord: DeepWorkDayRecord? = null,
+    onUpdateLossAversionConfig: (LossAversionConfig) -> Unit = {},
     onIdleMicroCheckIn: (IdleMicroActionItem) -> Unit = {},
     onIdleMicroDecrement: (IdleMicroActionItem) -> Unit = {},
     onUndoIdleAutoCheck: () -> Unit = {},
@@ -2917,10 +2939,15 @@ fun FocusScreen(
                 ambientMeta = ambientMeta,
                 weatherText = weatherText,
                 counts = idleMicroCounts,
+                lossAversionConfig = lossAversionConfig,
+                todayEvents = todayCalendarEvents,
+                todayRecord = todayDeepWorkRecord,
+                nowMs = syncedNowMs,
                 isLandscape = isLandscape,
                 bottomPadding = bottomPadding,
                 onCheckIn = onIdleMicroCheckIn,
                 onDecrement = onIdleMicroDecrement,
+                onUpdateLossAversionConfig = onUpdateLossAversionConfig,
                 onUndoAutoCheck = onUndoIdleAutoCheck,
                 onDismissToClock = onDismissIdleMicro,
                 onCycleStyle = onCycleIdleMicroStyle,
@@ -3724,7 +3751,6 @@ fun BottomCapsuleBar(
         TextTabPill(label = "专注", selected = selectedTab == 2, onClick = { onSelect(2) })
         TextTabPill(label = "记分", selected = selectedTab == 3, onClick = { onSelect(3) })
         TextTabPill(label = "兑换", selected = selectedTab == 4, onClick = { onSelect(4) })
-        TextTabPill(label = "喝水", selected = selectedTab == 5, onClick = { onSelect(5) })
         TextTabPill(label = "外观", selected = false, onClick = onEditClick)
         TextTabPill(label = "设置", selected = false, showBadge = hasUpdateBadge, onClick = onSettingsClick)
     }

@@ -1113,3 +1113,297 @@ private fun RuleChip(
         )
     }
 }
+
+
+@Composable
+fun HabitTargetEditDialog(
+    item: IdleMicroActionItem,
+    currentTarget: Int,
+    onDismiss: () -> Unit,
+    onSave: (Int) -> Unit
+) {
+    var tempTarget by remember(item.id, currentTarget) { mutableIntStateOf(currentTarget) }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF1E293B))
+                .border(1.dp, Color(0xFF475569), RoundedCornerShape(22.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "设置「${item.title}」每日保底次数",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Black,
+                color = Color.White
+            )
+            Text(
+                text = "每天至少完成该次数方块才会变绿；每差 1 次扣 0.5 专注币（设 0 表示不考核）。",
+                fontSize = 12.sp,
+                color = Color(0xFF94A3B8)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF334155))
+                        .clickable { if (tempTarget > 0) tempTarget-- },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("-", fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White)
+                }
+                Text(
+                    text = if (tempTarget == 0) "不考核" else "$tempTarget 次/天",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFF38BDF8),
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF334155))
+                        .clickable { if (tempTarget < 20) tempTarget++ },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("+", fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(0, 1, 3, 5, 8, 10).forEach { preset ->
+                    val sel = tempTarget == preset
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) Color(0xFF0EA5E9) else Color(0xFF0F172A))
+                            .clickable { tempTarget = preset }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (preset == 0) "关" else "${preset}次",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF334155))
+                        .clickable(onClick = onDismiss)
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("取消", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF16A34A))
+                        .clickable { onSave(tempTarget) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("保存目标", fontSize = 13.sp, fontWeight = FontWeight.Black, color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LossAversionControlDialog(
+    counts: Map<String, Int>,
+    config: LossAversionConfig,
+    todayEvents: List<CalendarTask>,
+    todayRecord: DeepWorkDayRecord?,
+    nowMs: Long,
+    onUpdateConfig: (LossAversionConfig) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val today = remember(nowMs / 60_000L) { LossAversionStore.todayKey(nowMs) }
+    val isExemptToday = LossAversionStore.isTodayExempt(config, today)
+    val remainTickets = LossAversionStore.remainingLeaveTicketsThisWeek(config, today)
+    val (missCount, pendingTenths) = LossAversionStore.calcPendingMicroPenaltyTenths(counts, config, today)
+    val focusBlocks = remember(todayEvents) { todayEvents.filter { LossAversionStore.isFocusBlockEvent(it) } }
+    val hm = remember { SimpleDateFormat("HH:mm", Locale.US) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF0F172A))
+                .border(1.dp, Color(0xFF334155), RoundedCornerShape(22.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("损失厌恶控制台", fontSize = 16.sp, fontWeight = FontWeight.Black, color = Color.White)
+                    Text(
+                        text = if (isExemptToday) "今日已开启免罚保护" else if (pendingTenths == 0) "今日微习惯全部达标 · 0 扣币" else "今晚 0 点预计扣 -${formatTenths(pendingTenths)} 币（还差 $missCount 次）",
+                        fontSize = 11.sp,
+                        color = if (isExemptToday) Color(0xFF38BDF8) else if (pendingTenths == 0) Color(0xFF4ADE80) else Color(0xFFFCA5A5)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF334155))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text("关闭", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+
+            // 请假免罚券（每周 1 张）
+            val canUseLeave = isExemptToday || remainTickets > 0
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isExemptToday) Color(0xFF0369A1) else Color(0xFF1E293B))
+                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                    .clickable(enabled = canUseLeave) {
+                        val nextDates = config.exemptDates.toMutableSet()
+                        if (isExemptToday) nextDates.remove(today) else nextDates.add(today)
+                        onUpdateConfig(config.copy(exemptDates = nextDates))
+                    }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = if (isExemptToday) "今日免罚日已开启（微习惯+专注块全免扣）" else "使用请假免罚券（今日免扣币）",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = if (isExemptToday) "点击可撤销并返还本周免罚券" else "每周自动刷新 1 张 · 本周剩 $remainTickets/1 张",
+                        fontSize = 11.sp,
+                        color = Color(0xFFCBD5E1)
+                    )
+                }
+                Text(
+                    text = if (isExemptToday) "撤销" else if (canUseLeave) "开启" else "已用完",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFF38BDF8)
+                )
+            }
+
+            // 规则切换行
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val cooldownCycle = listOf(0, 5, 10, 15)
+                RuleChip(
+                    text = if (config.cooldownMinutes == 0) "防刷冷却：关" else "防刷冷却：${config.cooldownMinutes}分钟",
+                    onClick = {
+                        val nextIdx = (cooldownCycle.indexOf(config.cooldownMinutes) + 1) % cooldownCycle.size
+                        onUpdateConfig(config.copy(cooldownMinutes = cooldownCycle[nextIdx]))
+                    }
+                )
+                val capCycle = listOf(15, 25, 40, 0)
+                RuleChip(
+                    text = if (config.dailyCapTenths == 0) "单日封顶：不限" else "单日封顶：-${formatTenths(config.dailyCapTenths)}币",
+                    onClick = {
+                        val nextIdx = (capCycle.indexOf(config.dailyCapTenths) + 1) % capCycle.size
+                        onUpdateConfig(config.copy(dailyCapTenths = capCycle[nextIdx]))
+                    }
+                )
+                RuleChip(
+                    text = if (config.focusBlockPenaltyEnabled) "专注块失约：扣1币" else "专注块失约：关",
+                    onClick = {
+                        onUpdateConfig(config.copy(focusBlockPenaltyEnabled = !config.focusBlockPenaltyEnabled))
+                    }
+                )
+            }
+
+            // 今日专注块监督简表
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "今日专注块监督（≥25分 · 失约 -1 币，自动排除准备/休息）",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF94A3B8)
+                )
+                if (focusBlocks.isEmpty()) {
+                    Text("今天暂无 ≥25 分钟的专注块日程", fontSize = 11.sp, color = Color(0xFF64748B))
+                } else {
+                    focusBlocks.take(4).forEach { ev ->
+                        val satisfied = LossAversionStore.isFocusBlockSatisfied(ev, todayRecord, config)
+                        val ended = nowMs > ev.endMillis + 5 * 60_000L
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF1E293B))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${hm.format(Date(ev.startMillis))} ${ev.title}",
+                                fontSize = 12.sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (satisfied) {
+                                Text("✓ 已完成", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4ADE80))
+                            } else if (ended) {
+                                Text("已失约 -1币", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF87171))
+                            } else {
+                                Text(
+                                    text = "免扣",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF38BDF8),
+                                    modifier = Modifier
+                                        .clickable {
+                                            onUpdateConfig(config.copy(exemptEventIds = config.exemptEventIds + ev.id))
+                                        }
+                                        .padding(horizontal = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

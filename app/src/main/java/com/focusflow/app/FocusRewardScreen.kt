@@ -652,16 +652,6 @@ fun FocusRewardScreen(
                                 .clip(RoundedCornerShape(50))
                                 .background(theme.pillBg)
                                 .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
-                                .clickable(onClick = onGoHabits)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text("喝水台", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = theme.pillText)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(theme.pillBg)
-                                .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
                                 .clickable(onClick = onGoScoreboard)
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
