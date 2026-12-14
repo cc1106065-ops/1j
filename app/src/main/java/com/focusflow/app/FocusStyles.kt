@@ -157,7 +157,8 @@ data class FocusDisplayData(
     val dateLine: String = "",
     val weekLunarLine: String = "",
     val weatherText: String = "",
-    val nextTaskLine: String = ""
+    val nextTaskLine: String = "",
+    val nextTaskCountdown: String = ""
 )
 
 @Composable
@@ -741,18 +742,23 @@ private fun Style4BraunMinimal(
             ) {
                 Text(
                     text = data.title,
-                    fontSize = 46.sp,
+                    fontSize = if (data.title.length > 10) 36.sp else 46.sp,
                     fontWeight = FontWeight.Bold,
                     color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.elementTransform(config.title)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 16.dp)
+                        .elementTransform(config.title)
                 )
                 Text(
                     text = "${data.clockHour}:${data.clockMinute}:${data.clockSecond}",
                     fontSize = 42.sp,
                     fontWeight = FontWeight.Bold,
                     color = clockColor,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.elementTransform(config.clock),
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
@@ -2127,21 +2133,45 @@ private fun PureClockOnlyView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // 顶部居中一行小字：展示下一个任务名称与起止时间（无后续任务时不占位）
+        // 顶部居中一行小字：展示下一个任务名称、起止时间 + 右侧红色小倒计时（所有规格通用）
         if (data.nextTaskLine.isNotBlank()) {
-            Text(
-                text = data.nextTaskLine,
-                fontSize = if (data.isLandscape) 18.sp else 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = defaultSub,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            val countdownRed = if (darkBg) Color(0xFFF87171) else Color(0xFFDC2626)
+            val countdownBg = if (darkBg) Color(0xFFDC2626).copy(alpha = 0.20f) else Color(0xFFDC2626).copy(alpha = 0.10f)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
-                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
-            )
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = data.nextTaskLine,
+                    fontSize = if (data.isLandscape) 18.sp else 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = defaultSub,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                )
+                if (data.nextTaskCountdown.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(if (data.isLandscape) 10.dp else 6.dp))
+                    Text(
+                        text = data.nextTaskCountdown,
+                        fontSize = if (data.isLandscape) 17.sp else 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = countdownRed,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(countdownBg)
+                            .padding(horizontal = if (data.isLandscape) 8.dp else 6.dp, vertical = 2.dp),
+                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                    )
+                }
+            }
         }
 
         // 中部超大时钟主体
@@ -2664,6 +2694,7 @@ private fun StyleCountdownHeroCard(
                     fontWeight = FontWeight.Black,
                     color = clockColor,
                     maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
                         .elementTransform(config.clock),

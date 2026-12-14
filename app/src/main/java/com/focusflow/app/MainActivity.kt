@@ -3424,6 +3424,12 @@ private fun buildDisplayData(
         } else {
             ""
         }
+        val nextTaskCountdown = if (nextUpcoming != null) {
+            val secLeft = ((nextUpcoming.startMillis / 1000L) - syncedSec).coerceAtLeast(0L).toInt()
+            "还有 ${formatDurationSec(secLeft)}"
+        } else {
+            ""
+        }
         return FocusDisplayData(
             title = "",
             timeRangeLine = "",
@@ -3440,7 +3446,8 @@ private fun buildDisplayData(
             dateLine = ambientMeta.dateLine,
             weekLunarLine = ambientMeta.weekLunarLine,
             weatherText = weatherText,
-            nextTaskLine = nextTaskLine
+            nextTaskLine = nextTaskLine,
+            nextTaskCountdown = nextTaskCountdown
         )
     }
 
