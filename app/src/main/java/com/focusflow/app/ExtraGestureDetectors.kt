@@ -64,7 +64,7 @@ class ProximityWaveDetector(
             isNear = false
             val heldMs = now - nearStartMs
             if (heldMs in 50L..1400L && now >= cooldownUntilMs) {
-                cooldownUntilMs = now + 1200L
+                cooldownUntilMs = now + 550L
                 mainHandler.post { onTriggered() }
             }
         }

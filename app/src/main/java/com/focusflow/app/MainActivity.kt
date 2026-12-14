@@ -1341,12 +1341,35 @@ fun FocusFlowApp() {
     }
     val motionState by motionDetector.state.collectAsState()
 
+    var lastProxWaveScheduleMs by remember { mutableLongStateOf(0L) }
     val onProxWaveTriggeredState = rememberUpdatedState<() -> Unit> {
         val action = TouchAction.entries[focusSettings.proximityWaveActionIndex.coerceIn(0, TouchAction.entries.lastIndex)]
         if (focusSettings.pokeFeedbackVibrate) {
             VibrationHelper.vibrateCustom(context, 40, 25, 1, focusSettings.vibrateAmplitude)
         }
-        executeTouchAction(action, "✋ 刘海虚晃")
+        val isPeekAction = action == TouchAction.SHOW_SCHEDULE_20S ||
+            action == TouchAction.SHOW_TASKS_PEEK ||
+            action == TouchAction.SHOW_SCHEDULE_AND_TASKS
+        if (isPeekAction) {
+            val nowMs = System.currentTimeMillis()
+            when {
+                !schedulePeekOpen -> {
+                    openSchedulePeek(0)
+                    lastProxWaveScheduleMs = nowMs
+                }
+                schedulePeekTab == 0 && (nowMs - lastProxWaveScheduleMs) <= 3000L -> {
+                    openSchedulePeek(1)
+                    lastProxWaveScheduleMs = 0L
+                }
+                else -> {
+                    schedulePeekOpen = false
+                    schedulePeekSec = 0
+                    lastProxWaveScheduleMs = 0L
+                }
+            }
+        } else {
+            executeTouchAction(action, "✋ 刘海虚晃")
+        }
     }
     val proximityWaveDetector = remember {
         ProximityWaveDetector(context) {
