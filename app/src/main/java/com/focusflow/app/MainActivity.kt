@@ -3751,7 +3751,7 @@ private fun TextTabPill(
                 text = label,
                 fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color.White else TextMuted,
+                color = if (selected) Color.White else SubGray,
                 maxLines = 1
             )
             if (showBadge) {
@@ -3863,7 +3863,7 @@ private fun FocusRingIcon(active: Boolean) {
 
 @Composable
 private fun HabitDropIcon(active: Boolean) {
-    val strokeColor = if (active) Color(0xFF0EA5E9) else TextMuted
+    val strokeColor = if (active) Color(0xFF0EA5E9) else SubGray
     Canvas(modifier = Modifier.size(20.dp)) {
         val w = size.width
         val h = size.height
