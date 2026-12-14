@@ -2006,7 +2006,6 @@ fun FocusFlowApp() {
                         IdleMicroActionStore.saveTodayCounts(context, nextMap)
                         totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
                         LossAversionStore.recordCheckTimestamp(context, item.id)
-                        idleAutoUndo = IdleAutoCheckUndo(fingerCount = 0, item = item)
                         if (focusSettings.pokeFeedbackVibrate) {
                             VibrationHelper.vibrateCustom(
                                 context = context,
@@ -2027,6 +2026,9 @@ fun FocusFlowApp() {
                         IdleMicroActionStore.saveTodayCounts(context, nextMap)
                         totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
                         LossAversionStore.clearCheckTimestamp(context, item.id)
+                        idleAutoUndo = null
+                        idleAutoUndoRemainSec = 0
+                        toastMessage = "已撤回「${item.title}」(-0.1币，冷却已解除)"
                     }
                 },
                 onUndoIdleAutoCheck = {

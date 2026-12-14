@@ -695,6 +695,17 @@ fun IdleMicroActionScreen(
 
     // 左下角“换规格 / 配色”按钮 10 秒自动隐藏，点击屏幕任意处立即重新显示
     var editingTargetItem by remember { mutableStateOf<IdleMicroActionItem?>(null) }
+    var lastCheckedItemId by remember { mutableStateOf<String?>(null) }
+    val trackedCheckIn: (IdleMicroActionItem) -> Unit = { item ->
+        lastCheckedItemId = item.id
+        onCheckIn(item)
+    }
+    val smartDecrement: (IdleMicroActionItem) -> Unit = { fallbackItem ->
+        val preferred = lastCheckedItemId?.let { id ->
+            DefaultIdleMicroActions.firstOrNull { it.id == id && (counts[it.id] ?: 0) > 0 }
+        }
+        onDecrement(preferred ?: fallbackItem)
+    }
     var showLossControlDialog by remember { mutableStateOf(false) }
     var pillsVisible by remember { mutableStateOf(true) }
     var pillsTouchTick by remember { mutableIntStateOf(0) }
@@ -769,8 +780,8 @@ fun IdleMicroActionScreen(
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
-                onCheckIn = onCheckIn,
-                onDecrement = onDecrement,
+                onCheckIn = trackedCheckIn,
+                onDecrement = smartDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
             )
@@ -792,10 +803,10 @@ fun IdleMicroActionScreen(
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
-                onCheckIn = onCheckIn,
+                onCheckIn = trackedCheckIn,
                 onLongPressItem = { editingTargetItem = it },
                 onOpenLossControl = { showLossControlDialog = true },
-                onDecrement = onDecrement,
+                onDecrement = smartDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
             )
@@ -815,8 +826,8 @@ fun IdleMicroActionScreen(
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
-                onCheckIn = onCheckIn,
-                onDecrement = onDecrement,
+                onCheckIn = trackedCheckIn,
+                onDecrement = smartDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
             )
@@ -836,8 +847,8 @@ fun IdleMicroActionScreen(
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
-                onCheckIn = onCheckIn,
-                onDecrement = onDecrement,
+                onCheckIn = trackedCheckIn,
+                onDecrement = smartDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
             )
@@ -859,8 +870,8 @@ fun IdleMicroActionScreen(
                 layoutIndex = safeLayout,
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
-                onCheckIn = onCheckIn,
-                onDecrement = onDecrement,
+                onCheckIn = trackedCheckIn,
+                onDecrement = smartDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
             )
