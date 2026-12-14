@@ -1900,6 +1900,7 @@ fun FocusFlowApp() {
                             idleMicroCounts = nextMap
                             IdleMicroActionStore.saveTodayCounts(context, nextMap)
                             totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                            LossAversionStore.clearCheckTimestamp(context, item.id)
                             toastMessage = "已撤回 1 次「${item.title}」"
                         }
                     },
@@ -2025,6 +2026,7 @@ fun FocusFlowApp() {
                         idleMicroCounts = nextMap
                         IdleMicroActionStore.saveTodayCounts(context, nextMap)
                         totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                        LossAversionStore.clearCheckTimestamp(context, item.id)
                     }
                 },
                 onUndoIdleAutoCheck = {
@@ -2037,6 +2039,7 @@ fun FocusFlowApp() {
                             idleMicroCounts = nextMap
                             IdleMicroActionStore.saveTodayCounts(context, nextMap)
                             totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                            LossAversionStore.clearCheckTimestamp(context, pending.item.id)
                         }
                         FocusTimerService.sendAction(context, FocusTimerService.ACTION_RETURN_AUTO)
                         idleAutoUndo = null
@@ -2153,6 +2156,7 @@ fun FocusFlowApp() {
                                     idleMicroCounts = nextMap
                                     IdleMicroActionStore.saveTodayCounts(context, nextMap)
                                     totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                                    LossAversionStore.clearCheckTimestamp(context, pending.item.id)
                                 }
                                 FocusTimerService.sendAction(context, FocusTimerService.ACTION_RETURN_AUTO)
                                 idleAutoUndo = null

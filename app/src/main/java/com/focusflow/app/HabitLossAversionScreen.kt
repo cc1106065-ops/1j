@@ -250,6 +250,19 @@ object LossAversionStore {
             .apply()
     }
 
+    /** 撤销打卡时同步清除该动作的防刷冷却时间戳，避免误点撤销后被锁 10 分钟 */
+    fun clearCheckTimestamp(context: Context, actionId: String) {
+        val map = loadLastCheckMs(context).toMutableMap()
+        if (map.remove(actionId) != null) {
+            val obj = JSONObject()
+            map.forEach { (k, v) -> obj.put(k, v) }
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_CHECK_MS, obj.toString())
+                .apply()
+        }
+    }
+
     /** 检查是否处于防狂点冷却中，返回剩余秒数（0 表示可正常打卡） */
     fun cooldownRemainingSec(
         context: Context,
