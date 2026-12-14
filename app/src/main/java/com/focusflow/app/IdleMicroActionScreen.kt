@@ -771,6 +771,8 @@ fun IdleMicroActionScreen(
                 clockS = clockS,
                 metaLine = metaLine,
                 counts = counts,
+                lossAversionConfig = lossAversionConfig,
+                nowMs = nowMs,
                 totalChecks = totalChecks,
                 todayFocusBonusStr = todayFocusBonusStr,
                 todayYuanStr = todayYuanStr,
@@ -781,6 +783,8 @@ fun IdleMicroActionScreen(
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = trackedCheckIn,
+                onLongPressItem = { editingTargetItem = it },
+                onOpenLossControl = { showLossControlDialog = true },
                 onDecrement = smartDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
@@ -817,6 +821,8 @@ fun IdleMicroActionScreen(
                 clockS = clockS,
                 metaLine = metaLine,
                 counts = counts,
+                lossAversionConfig = lossAversionConfig,
+                nowMs = nowMs,
                 totalChecks = totalChecks,
                 todayFocusBonusStr = todayFocusBonusStr,
                 todayYuanStr = todayYuanStr,
@@ -827,6 +833,8 @@ fun IdleMicroActionScreen(
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = trackedCheckIn,
+                onLongPressItem = { editingTargetItem = it },
+                onOpenLossControl = { showLossControlDialog = true },
                 onDecrement = smartDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
@@ -838,6 +846,8 @@ fun IdleMicroActionScreen(
                 clockS = clockS,
                 metaLine = metaLine,
                 counts = counts,
+                lossAversionConfig = lossAversionConfig,
+                nowMs = nowMs,
                 totalChecks = totalChecks,
                 todayFocusBonusStr = todayFocusBonusStr,
                 todayYuanStr = todayYuanStr,
@@ -848,6 +858,8 @@ fun IdleMicroActionScreen(
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = trackedCheckIn,
+                onLongPressItem = { editingTargetItem = it },
+                onOpenLossControl = { showLossControlDialog = true },
                 onDecrement = smartDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
@@ -860,6 +872,8 @@ fun IdleMicroActionScreen(
                 metaLine = metaLine,
                 summaryText = summaryText,
                 counts = counts,
+                lossAversionConfig = lossAversionConfig,
+                nowMs = nowMs,
                 totalChecks = totalChecks,
                 todayFocusBonusStr = todayFocusBonusStr,
                 todayYuanStr = todayYuanStr,
@@ -871,6 +885,8 @@ fun IdleMicroActionScreen(
                 styleIndex = styleIndex,
                 customColorEnabled = customColorEnabled,
                 onCheckIn = trackedCheckIn,
+                onLongPressItem = { editingTargetItem = it },
+                onOpenLossControl = { showLossControlDialog = true },
                 onDecrement = smartDecrement,
                 onCycleLayout = { wakePills(); onCycleLayout() },
                 onCycleStyle = { wakePills(); onCycleStyle() }
@@ -1042,6 +1058,8 @@ private fun IdleLayoutClassicSplit(
     metaLine: String,
     summaryText: String,
     counts: Map<String, Int>,
+    lossAversionConfig: LossAversionConfig = LossAversionConfig(),
+    nowMs: Long = System.currentTimeMillis(),
     totalChecks: Int,
     todayFocusBonusStr: String,
     todayYuanStr: String,
@@ -1053,13 +1071,29 @@ private fun IdleLayoutClassicSplit(
     styleIndex: Int,
     customColorEnabled: Boolean,
     onCheckIn: (IdleMicroActionItem) -> Unit,
+    onLongPressItem: (IdleMicroActionItem) -> Unit = {},
+    onOpenLossControl: () -> Unit = {},
     onDecrement: (IdleMicroActionItem) -> Unit,
     onCycleLayout: () -> Unit,
     onCycleStyle: () -> Unit
 ) {
-    val blueCardBrush = remember {
-        Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF3B82F6)))
+    val todayKey = remember(nowMs / 60_000L) { LossAversionStore.todayKey(nowMs) }
+    val isExemptToday = LossAversionStore.isTodayExempt(lossAversionConfig, todayKey)
+    val (missCount, pendingPenaltyTenths) = LossAversionStore.calcPendingMicroPenaltyTenths(counts, lossAversionConfig, todayKey)
+    val totalTarget = DefaultIdleMicroActions.sumOf { lossAversionConfig.targets[it.id] ?: 0 }
+    val totalDoneCapped = DefaultIdleMicroActions.sumOf { item ->
+        val t = lossAversionConfig.targets[item.id] ?: 0
+        if (t > 0) (counts[item.id] ?: 0).coerceAtMost(t) else 0
     }
+    val goalProgress = if (totalTarget > 0) (totalDoneCapped.toFloat() / totalTarget.toFloat()).coerceIn(0f, 1f) else 1f
+    val cardBrush = Brush.linearGradient(
+        when {
+            isExemptToday -> listOf(Color(0xFF0369A1), Color(0xFF0284C7))
+            pendingPenaltyTenths == 0 -> listOf(Color(0xFF15803D), Color(0xFF16A34A))
+            else -> listOf(Color(0xFF991B1B), Color(0xFFDC2626))
+        }
+    )
+
     if (isLandscape) {
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -1077,13 +1111,14 @@ private fun IdleLayoutClassicSplit(
                         Text(":$clockS", color = theme.clockSecColor, fontSize = 68.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp, maxLines = 1, softWrap = false)
                     }
                 }
-                // 左下角：升级为规格 3 同款蓝色渐变“今日收益”高亮框
+                // 左下角：红绿灯损失厌恶待扣总览卡（点此开免罚/规则控制台）
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .shadow(8.dp, RoundedCornerShape(20.dp))
                         .clip(RoundedCornerShape(20.dp))
-                        .background(blueCardBrush)
+                        .background(cardBrush)
+                        .clickable(onClick = onOpenLossControl)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1092,7 +1127,16 @@ private fun IdleLayoutClassicSplit(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("今日微行动收益", color = Color.White.copy(alpha = 0.90f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = when {
+                                isExemptToday -> "今日请假免罚日保护中"
+                                pendingPenaltyTenths == 0 -> "今日微习惯全部达标"
+                                else -> "今晚 0 点预计扣币"
+                            },
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -1100,7 +1144,7 @@ private fun IdleLayoutClassicSplit(
                                 .padding(horizontal = 10.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = "已完成 $totalChecks 次",
+                                text = "点此设免罚",
                                 color = Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold
@@ -1112,37 +1156,52 @@ private fun IdleLayoutClassicSplit(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "+$todayFocusBonusStr",
+                            text = when {
+                                isExemptToday -> "免罚 0 币"
+                                pendingPenaltyTenths == 0 -> "安全 ✓"
+                                else -> "-${formatTenths(pendingPenaltyTenths)} 币"
+                            },
                             color = Color.White,
-                            fontSize = 34.sp,
+                            fontSize = 32.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = (-1).sp
                         )
                         Text(
-                            text = "专注币 · 约 ¥$todayYuanStr",
+                            text = "今日 +$todayFocusBonusStr 币 · 进度 $totalDoneCapped/$totalTarget",
                             color = Color.White.copy(alpha = 0.92f),
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(bottom = 5.dp)
+                            modifier = Modifier.padding(bottom = 5.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Box(modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.26f))) {
-                        val animProg by animateFloatAsState(targetValue = categoryProgress, label = "catProg")
+                        val animProg by animateFloatAsState(targetValue = goalProgress, label = "catProg")
                         Box(modifier = Modifier.fillMaxWidth(animProg).fillMaxHeight().clip(RoundedCornerShape(50)).background(Color.White))
                     }
-                    Text(summaryText, color = Color.White.copy(alpha = 0.88f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = if (missCount > 0 && !isExemptToday) "还差 $missCount 次全部变绿 · 长按右侧条目改保底次数" else summaryText,
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
-                val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
-                if (target != null) onDecrement(target)
-            }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
+                    val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
+                    if (target != null) onDecrement(target)
+                }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
             }
             IdleActionCardPanel(
                 theme = theme,
                 counts = counts,
+                lossAversionConfig = lossAversionConfig,
+                isExemptToday = isExemptToday,
                 totalChecks = totalChecks,
                 modifier = Modifier.weight(0.53f).fillMaxHeight(),
                 onCheckIn = onCheckIn,
+                onLongPressItem = onLongPressItem,
                 onDecrement = onDecrement
             )
         }
@@ -1158,21 +1217,41 @@ private fun IdleLayoutClassicSplit(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(blueCardBrush)
+                        .background(cardBrush)
+                        .clickable(onClick = onOpenLossControl)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("今日收益 +$todayFocusBonusStr 专注币 (¥$todayYuanStr)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                    Text("共 $totalChecks 次", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = when {
+                            isExemptToday -> "今日免罚日保护中 · +$todayFocusBonusStr 币"
+                            pendingPenaltyTenths == 0 -> "今日安全 0 扣 · +$todayFocusBonusStr 币"
+                            else -> "今晚预计扣 -${formatTenths(pendingPenaltyTenths)} 币 (差${missCount}次)"
+                        },
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    Text("免罚/规则", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            IdleActionCardPanel(theme = theme, counts = counts, totalChecks = totalChecks, modifier = Modifier.weight(1f).fillMaxWidth(), onCheckIn = onCheckIn, onDecrement = onDecrement)
+            IdleActionCardPanel(
+                theme = theme,
+                counts = counts,
+                lossAversionConfig = lossAversionConfig,
+                isExemptToday = isExemptToday,
+                totalChecks = totalChecks,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                onCheckIn = onCheckIn,
+                onLongPressItem = onLongPressItem,
+                onDecrement = onDecrement
+            )
             Box(modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
-                val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
-                if (target != null) onDecrement(target)
-            }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
+                    val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
+                    if (target != null) onDecrement(target)
+                }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
             }
         }
     }
@@ -1181,6 +1260,7 @@ private fun IdleLayoutClassicSplit(
 // ==========================================
 // 规格 2：巨字居中五卡排布（顶部巨型时钟 + 下方 5 张大字饱满竖卡一字排开）
 // ==========================================
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IdleLayoutCenteredFiveCards(
     theme: IdleMicroTheme,
@@ -1189,6 +1269,8 @@ private fun IdleLayoutCenteredFiveCards(
     clockS: String,
     metaLine: String,
     counts: Map<String, Int>,
+    lossAversionConfig: LossAversionConfig = LossAversionConfig(),
+    nowMs: Long = System.currentTimeMillis(),
     totalChecks: Int,
     todayFocusBonusStr: String,
     todayYuanStr: String,
@@ -1199,16 +1281,21 @@ private fun IdleLayoutCenteredFiveCards(
     styleIndex: Int,
     customColorEnabled: Boolean,
     onCheckIn: (IdleMicroActionItem) -> Unit,
+    onLongPressItem: (IdleMicroActionItem) -> Unit = {},
+    onOpenLossControl: () -> Unit = {},
     onDecrement: (IdleMicroActionItem) -> Unit,
     onCycleLayout: () -> Unit,
     onCycleStyle: () -> Unit
 ) {
+    val todayKey = remember(nowMs / 60_000L) { LossAversionStore.todayKey(nowMs) }
+    val isExemptToday = LossAversionStore.isTodayExempt(lossAversionConfig, todayKey)
+    val (missCount, pendingPenaltyTenths) = LossAversionStore.calcPendingMicroPenaltyTenths(counts, lossAversionConfig, todayKey)
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 顶部居中大时钟与赚得专注币
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1220,15 +1307,25 @@ private fun IdleLayoutCenteredFiveCards(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(metaLine, color = theme.metaTextColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                val pillBg = when {
+                    isExemptToday -> Color(0xFF0284C7)
+                    pendingPenaltyTenths == 0 -> Color(0xFF16A34A)
+                    else -> Color(0xFFDC2626)
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(theme.badgeBg)
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .background(pillBg)
+                        .clickable(onClick = onOpenLossControl)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        text = "已完成 $totalChecks 次 · +$todayFocusBonusStr 专注币 (¥$todayYuanStr)",
-                        color = theme.badgeText,
+                        text = when {
+                            isExemptToday -> "今日免罚保护 · +$todayFocusBonusStr 币"
+                            pendingPenaltyTenths == 0 -> "今日安全 0 扣 · +$todayFocusBonusStr 币"
+                            else -> "今晚预计扣 -${formatTenths(pendingPenaltyTenths)} 币 (差${missCount}次) · 设免罚"
+                        },
+                        color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -1252,7 +1349,7 @@ private fun IdleLayoutCenteredFiveCards(
             }
         }
 
-        // 中部：5 张超大字竖排微行动卡一字排开（撑满格子，远看易读好比划）
+        // 中部：5 张红→橙→黄→绿渐变竖卡一字排开
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1263,31 +1360,37 @@ private fun IdleLayoutCenteredFiveCards(
         ) {
             DefaultIdleMicroActions.forEachIndexed { idx, item ->
                 val cnt = counts[item.id] ?: 0
-                val done = cnt > 0
+                val target = lossAversionConfig.targets[item.id] ?: 0
+                val miss = if (target > 0) (target - cnt).coerceAtLeast(0) else 0
+                val penTenths = miss * LossAversionStore.MICRO_PENALTY_TENTHS_PER_MISS
+                val bgColor = habitProgressColor(cnt, target)
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .shadow(if (theme.isLight) 4.dp else 8.dp, RoundedCornerShape(20.dp))
+                        .shadow(6.dp, RoundedCornerShape(20.dp))
                         .clip(RoundedCornerShape(20.dp))
-                        .background(if (done) theme.rowDoneBg else theme.panelBg)
-                        .border(if (done) 2.dp else 1.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(20.dp))
-                        .clickable { onCheckIn(item) }
+                        .background(Brush.verticalGradient(listOf(bgColor, bgColor.copy(alpha = 0.82f))))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
+                        .combinedClickable(
+                            onClick = { onCheckIn(item) },
+                            onLongClick = { onLongPressItem(item) }
+                        )
                         .padding(horizontal = 8.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(if (isLandscape) 38.dp else 32.dp)
+                            .size(if (isLandscape) 34.dp else 28.dp)
                             .clip(CircleShape)
-                            .background(item.accentColor.copy(alpha = 0.18f)),
+                            .background(Color.White.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "${idx + 1}",
-                            color = item.accentColor,
-                            fontSize = if (isLandscape) 21.sp else 17.sp,
+                            color = Color.White,
+                            fontSize = if (isLandscape) 18.sp else 15.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
@@ -1297,40 +1400,44 @@ private fun IdleLayoutCenteredFiveCards(
                     ) {
                         Text(
                             text = item.title,
-                            color = theme.rowTitleColor,
-                            fontSize = if (isLandscape) 20.sp else 15.sp,
-                            lineHeight = if (isLandscape) 24.sp else 19.sp,
+                            color = Color.White,
+                            fontSize = if (isLandscape) 19.sp else 14.sp,
+                            lineHeight = if (isLandscape) 23.sp else 18.sp,
                             fontWeight = FontWeight.Black,
                             textAlign = TextAlign.Center,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = item.durationLabel,
-                            color = theme.rowDurationColor,
+                            text = if (target > 0) "$cnt / $target 次" else "已做 $cnt 次",
+                            color = Color.White.copy(alpha = 0.92f),
                             fontSize = if (isLandscape) 14.sp else 12.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.ExtraBold
                         )
                     }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (done) theme.doneAccent else item.accentColor.copy(alpha = 0.18f))
-                            .clickable { onCheckIn(item) }
-                            .padding(horizontal = 13.dp, vertical = 6.dp)
+                            .background(Color.Black.copy(alpha = 0.26f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = if (done) "✓ ×$cnt" else "打卡",
-                            color = if (done) theme.doneCheckInk else item.accentColor,
-                            fontSize = if (isLandscape) 15.sp else 13.sp,
-                            fontWeight = FontWeight.Black
+                            text = when {
+                                target <= 0 -> "不考核"
+                                miss == 0 -> "✓ 安全"
+                                isExemptToday -> "免罚日"
+                                else -> "扣 -${formatTenths(penTenths)}"
+                            },
+                            color = Color.White,
+                            fontSize = if (isLandscape) 13.sp else 11.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1
                         )
                     }
                 }
             }
         }
 
-        // 底部控制胶囊
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
             IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
                 val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
@@ -1640,6 +1747,7 @@ private fun AppleTileCell(
 // ==========================================
 // 规格 4：极简杂志竖排大钟（超大艺术双行小时/分钟 + 右侧放大极简线条列表）
 // ==========================================
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IdleLayoutEditorialVerticalClock(
     theme: IdleMicroTheme,
@@ -1648,6 +1756,8 @@ private fun IdleLayoutEditorialVerticalClock(
     clockS: String,
     metaLine: String,
     counts: Map<String, Int>,
+    lossAversionConfig: LossAversionConfig = LossAversionConfig(),
+    nowMs: Long = System.currentTimeMillis(),
     totalChecks: Int,
     todayFocusBonusStr: String,
     todayYuanStr: String,
@@ -1658,10 +1768,16 @@ private fun IdleLayoutEditorialVerticalClock(
     styleIndex: Int,
     customColorEnabled: Boolean,
     onCheckIn: (IdleMicroActionItem) -> Unit,
+    onLongPressItem: (IdleMicroActionItem) -> Unit = {},
+    onOpenLossControl: () -> Unit = {},
     onDecrement: (IdleMicroActionItem) -> Unit,
     onCycleLayout: () -> Unit,
     onCycleStyle: () -> Unit
 ) {
+    val todayKey = remember(nowMs / 60_000L) { LossAversionStore.todayKey(nowMs) }
+    val isExemptToday = LossAversionStore.isTodayExempt(lossAversionConfig, todayKey)
+    val (missCount, pendingPenaltyTenths) = LossAversionStore.calcPendingMicroPenaltyTenths(counts, lossAversionConfig, todayKey)
+
     Row(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(22.dp),
@@ -1680,11 +1796,33 @@ private fun IdleLayoutEditorialVerticalClock(
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("今日累计 +$todayFocusBonusStr 专注币 · 约 ¥$todayYuanStr", color = theme.statSubColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                val pillBg = when {
+                    isExemptToday -> Color(0xFF0284C7)
+                    pendingPenaltyTenths == 0 -> Color(0xFF16A34A)
+                    else -> Color(0xFFDC2626)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(pillBg)
+                        .clickable(onClick = onOpenLossControl)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = when {
+                            isExemptToday -> "免罚日保护 · +$todayFocusBonusStr 币"
+                            pendingPenaltyTenths == 0 -> "今日安全 ✓ · +$todayFocusBonusStr 币"
+                            else -> "预计扣 -${formatTenths(pendingPenaltyTenths)} 币 (差${missCount}次) · 设免罚"
+                        },
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
-                val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
-                if (target != null) onDecrement(target)
-            }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
+                    val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
+                    if (target != null) onDecrement(target)
+                }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
             }
         }
 
@@ -1697,38 +1835,47 @@ private fun IdleLayoutEditorialVerticalClock(
         ) {
             DefaultIdleMicroActions.forEachIndexed { idx, item ->
                 val cnt = counts[item.id] ?: 0
-                val done = cnt > 0
+                val target = lossAversionConfig.targets[item.id] ?: 0
+                val miss = if (target > 0) (target - cnt).coerceAtLeast(0) else 0
+                val penTenths = miss * LossAversionStore.MICRO_PENALTY_TENTHS_PER_MISS
+                val bgColor = habitProgressColor(cnt, target)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (done) theme.rowDoneBg else Color.Transparent)
-                        .border(1.2.dp, if (done) theme.rowDoneBorder else theme.panelBorder, RoundedCornerShape(16.dp))
-                        .clickable { onCheckIn(item) }
+                        .background(Brush.horizontalGradient(listOf(bgColor, bgColor.copy(alpha = 0.82f))))
+                        .border(1.2.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                        .combinedClickable(
+                            onClick = { onCheckIn(item) },
+                            onLongClick = { onLongPressItem(item) }
+                        )
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                        Text("0${idx + 1}", color = item.accentColor, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                        Text("0${idx + 1}", color = Color.White.copy(alpha = 0.85f), fontSize = 18.sp, fontWeight = FontWeight.Black)
                         Column {
-                            Text(item.title, color = theme.rowTitleColor, fontSize = 18.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(item.durationLabel, color = theme.rowDurationColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(item.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (target > 0) "$cnt / $target 次 · 长按设次数" else "已做 $cnt 次 · 长按设次数", color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(if (done) theme.doneAccent else Color.Transparent)
-                            .border(2.dp, if (done) theme.doneAccent else item.accentColor, CircleShape),
-                        contentAlignment = Alignment.Center
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.26f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = if (done) "$cnt" else "",
-                            color = theme.doneCheckInk,
-                            fontSize = 14.sp,
+                            text = when {
+                                target <= 0 -> "不考核"
+                                miss == 0 -> "✓ 安全"
+                                isExemptToday -> "免罚日"
+                                else -> "扣 -${formatTenths(penTenths)}"
+                            },
+                            color = Color.White,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
@@ -1739,8 +1886,9 @@ private fun IdleLayoutEditorialVerticalClock(
 }
 
 // ==========================================
-// 规格 5：手势交互大按钮版（专为摄像头比 1~5 手势打造，远看清晰醒目）
+// 规格 5：手势交互大按钮版（红→橙→黄→绿损失厌恶渐变 + 摄像头比 1~5 手势）
 // ==========================================
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IdleLayoutGestureBigButtons(
     theme: IdleMicroTheme,
@@ -1749,6 +1897,8 @@ private fun IdleLayoutGestureBigButtons(
     clockS: String,
     metaLine: String,
     counts: Map<String, Int>,
+    lossAversionConfig: LossAversionConfig = LossAversionConfig(),
+    nowMs: Long = System.currentTimeMillis(),
     totalChecks: Int,
     todayFocusBonusStr: String,
     todayYuanStr: String,
@@ -1759,15 +1909,20 @@ private fun IdleLayoutGestureBigButtons(
     styleIndex: Int,
     customColorEnabled: Boolean,
     onCheckIn: (IdleMicroActionItem) -> Unit,
+    onLongPressItem: (IdleMicroActionItem) -> Unit = {},
+    onOpenLossControl: () -> Unit = {},
     onDecrement: (IdleMicroActionItem) -> Unit,
     onCycleLayout: () -> Unit,
     onCycleStyle: () -> Unit
 ) {
+    val todayKey = remember(nowMs / 60_000L) { LossAversionStore.todayKey(nowMs) }
+    val isExemptToday = LossAversionStore.isTodayExempt(lossAversionConfig, todayKey)
+    val (missCount, pendingPenaltyTenths) = LossAversionStore.calcPendingMicroPenaltyTenths(counts, lossAversionConfig, todayKey)
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // 顶部状态大条：时间 + 收益 + 镜头实时识别进度
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1782,17 +1937,31 @@ private fun IdleLayoutGestureBigButtons(
                 Text("$clockH:$clockM:$clockS", color = theme.clockMainColor, fontSize = 34.sp, fontWeight = FontWeight.Black)
                 Text(metaLine, color = theme.metaTextColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            val pillBg = when {
+                isExemptToday -> Color(0xFF0284C7)
+                pendingPenaltyTenths == 0 -> Color(0xFF16A34A)
+                else -> Color(0xFFDC2626)
+            }
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(theme.badgeBg)
+                    .background(pillBg)
+                    .clickable(onClick = onOpenLossControl)
                     .padding(horizontal = 13.dp, vertical = 6.dp)
             ) {
-                Text("今日 +$todayFocusBonusStr 专注币 (¥$todayYuanStr)", color = theme.badgeText, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = when {
+                        isExemptToday -> "今日免罚日 · +$todayFocusBonusStr 币"
+                        pendingPenaltyTenths == 0 -> "今日安全 0 扣 · +$todayFocusBonusStr 币"
+                        else -> "待扣 -${formatTenths(pendingPenaltyTenths)} 币 (差${missCount}次) · 设免罚"
+                    },
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
             }
         }
 
-        // 中部：5 个超大醒目手势编号卡片
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1803,21 +1972,27 @@ private fun IdleLayoutGestureBigButtons(
             DefaultIdleMicroActions.forEachIndexed { idx, item ->
                 val num = idx + 1
                 val cnt = counts[item.id] ?: 0
-                val done = cnt > 0
+                val target = lossAversionConfig.targets[item.id] ?: 0
+                val miss = if (target > 0) (target - cnt).coerceAtLeast(0) else 0
+                val penTenths = miss * LossAversionStore.MICRO_PENALTY_TENTHS_PER_MISS
+                val bgColor = habitProgressColor(cnt, target)
                 val isFingerTargeting = fingerState.active && fingerState.detectedFingers == num
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .shadow(if (isFingerTargeting) 12.dp else 4.dp, RoundedCornerShape(22.dp))
+                        .shadow(if (isFingerTargeting) 12.dp else 6.dp, RoundedCornerShape(22.dp))
                         .clip(RoundedCornerShape(22.dp))
-                        .background(if (isFingerTargeting) item.accentColor.copy(alpha = 0.22f) else if (done) theme.rowDoneBg else theme.panelBg)
+                        .background(Brush.verticalGradient(listOf(bgColor, bgColor.copy(alpha = 0.82f))))
                         .border(
-                            width = if (isFingerTargeting) 2.5.dp else if (done) 1.5.dp else 1.dp,
-                            color = if (isFingerTargeting) item.accentColor else if (done) theme.rowDoneBorder else theme.panelBorder,
+                            width = if (isFingerTargeting) 3.dp else 1.5.dp,
+                            color = if (isFingerTargeting) Color.White else Color.White.copy(alpha = 0.25f),
                             shape = RoundedCornerShape(22.dp)
                         )
-                        .clickable { onCheckIn(item) }
+                        .combinedClickable(
+                            onClick = { onCheckIn(item) },
+                            onLongClick = { onLongPressItem(item) }
+                        )
                         .padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
@@ -1825,38 +2000,50 @@ private fun IdleLayoutGestureBigButtons(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(item.accentColor)
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .background(Color.Black.copy(alpha = 0.26f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text("比 $num 指", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                        Text("比 $num 指", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
                     }
                     Text(
                         text = item.title,
-                        color = theme.rowTitleColor,
-                        fontSize = if (isLandscape) 19.sp else 15.sp,
-                        lineHeight = if (isLandscape) 23.sp else 19.sp,
+                        color = Color.White,
+                        fontSize = if (isLandscape) 18.sp else 14.sp,
+                        lineHeight = if (isLandscape) 22.sp else 18.sp,
                         fontWeight = FontWeight.Black,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = if (done) "今日已做 $cnt 次" else item.durationLabel,
-                        color = if (done) theme.doneAccent else item.accentColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (target > 0) "$cnt / $target 次" else "已做 $cnt 次",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            text = when {
+                                target <= 0 -> "不考核"
+                                miss == 0 -> "✓ 安全"
+                                isExemptToday -> "免罚日"
+                                else -> "扣 -${formatTenths(penTenths)}"
+                            },
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
 
-        // 底部控制条
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
                 val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
                 if (target != null) onDecrement(target)
             }, onCycleLayout = onCycleLayout, onCycleStyle = onCycleStyle)
-            Text("总打卡 $totalChecks 次", color = theme.metaTextColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("总打卡 $totalChecks 次 · 长按卡片设保底", color = theme.metaTextColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1865,9 +2052,12 @@ private fun IdleLayoutGestureBigButtons(
 private fun IdleActionCardPanel(
     theme: IdleMicroTheme,
     counts: Map<String, Int>,
+    lossAversionConfig: LossAversionConfig = LossAversionConfig(),
+    isExemptToday: Boolean = false,
     totalChecks: Int,
     modifier: Modifier = Modifier,
     onCheckIn: (IdleMicroActionItem) -> Unit,
+    onLongPressItem: (IdleMicroActionItem) -> Unit = {},
     onDecrement: (IdleMicroActionItem) -> Unit
 ) {
     Column(
@@ -1876,7 +2066,7 @@ private fun IdleActionCardPanel(
             .clip(RoundedCornerShape(24.dp))
             .background(theme.panelBg)
             .border(1.dp, theme.panelBorder, RoundedCornerShape(24.dp))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
@@ -1885,13 +2075,17 @@ private fun IdleActionCardPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "空档微行动 · 点圆点或比 1–5 打卡",
+                text = "微习惯 · 点打卡消红字 · 长按改保底",
                 color = theme.panelHeaderColor,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
+            val safeCnt = DefaultIdleMicroActions.count {
+                val t = lossAversionConfig.targets[it.id] ?: 0
+                t <= 0 || (counts[it.id] ?: 0) >= t
+            }
             Text(
-                text = "${DefaultIdleMicroActions.count { (counts[it.id] ?: 0) > 0 }} / ${DefaultIdleMicroActions.size}",
+                text = "达标 $safeCnt / ${DefaultIdleMicroActions.size}",
                 color = theme.clockSecColor,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold
@@ -1908,59 +2102,44 @@ private fun IdleActionCardPanel(
             DefaultIdleMicroActions.forEachIndexed { idx, item ->
                 IdleActionRow(
                     fingerNum = idx + 1,
-                    theme = theme,
                     item = item,
                     count = counts[item.id] ?: 0,
+                    target = lossAversionConfig.targets[item.id] ?: 0,
+                    isExemptToday = isExemptToday,
                     onCheckIn = { onCheckIn(item) },
-                    onDecrement = { onDecrement(item) }
+                    onLongPress = { onLongPressItem(item) }
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IdleActionRow(
     fingerNum: Int,
-    theme: IdleMicroTheme,
     item: IdleMicroActionItem,
     count: Int,
+    target: Int,
+    isExemptToday: Boolean,
     onCheckIn: () -> Unit,
-    onDecrement: () -> Unit
+    onLongPress: () -> Unit
 ) {
-    var justChecked by remember { mutableStateOf(false) }
-    LaunchedEffect(justChecked) {
-        if (justChecked) {
-            delay(220L)
-            justChecked = false
-        }
-    }
-    val dotScale by animateFloatAsState(
-        targetValue = if (justChecked) 1.24f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
-        label = "dotScale"
-    )
-    val done = count > 0
-    val rowBg by animateColorAsState(
-        targetValue = if (done) theme.rowDoneBg else theme.rowBg,
-        label = "rowBg"
-    )
-    val borderCol by animateColorAsState(
-        targetValue = if (done) theme.rowDoneBorder else theme.rowBorder,
-        label = "rowBorder"
-    )
+    val bgColor = habitProgressColor(count, target)
+    val miss = if (target > 0) (target - count).coerceAtLeast(0) else 0
+    val penTenths = miss * LossAversionStore.MICRO_PENALTY_TENTHS_PER_MISS
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(rowBg)
-            .border(1.dp, borderCol, RoundedCornerShape(16.dp))
-            .clickable {
-                justChecked = true
-                onCheckIn()
-            }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .background(Brush.horizontalGradient(listOf(bgColor, bgColor.copy(alpha = 0.82f))))
+            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = onCheckIn,
+                onLongClick = onLongPress
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1971,97 +2150,47 @@ private fun IdleActionRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
-                    .background(item.accentColor.copy(alpha = 0.16f)),
+                    .background(Color.White.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "$fingerNum",
-                    color = item.accentColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black
-                )
+                Text("$fingerNum", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = item.title,
-                        color = theme.rowTitleColor,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "（${item.durationLabel}）",
-                        color = theme.rowDurationColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-                if (done) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "今日已完成 $count 次",
-                            color = theme.doneAccent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "撤销",
-                            color = theme.rowDurationColor,
-                            fontSize = 10.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(onClick = onDecrement)
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                    }
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (target > 0) "$count / $target 次" else "已做 $count 次",
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
-
-        // 右侧精致打卡圆点
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .scale(dotScale)
-                .clip(CircleShape)
-                .background(if (done) theme.doneAccent else item.softBgColor)
-                .border(
-                    width = 2.dp,
-                    color = if (done) theme.doneAccent else item.accentColor,
-                    shape = CircleShape
-                )
-                .clickable {
-                    justChecked = true
-                    onCheckIn()
-                },
-            contentAlignment = Alignment.Center
+                .clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.26f))
+                .padding(horizontal = 9.dp, vertical = 4.dp)
         ) {
-            if (done) {
-                Text(
-                    text = "✓",
-                    color = theme.doneCheckInk,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Black
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(item.accentColor)
-                )
-            }
+            Text(
+                text = when {
+                    target <= 0 -> "不考核"
+                    miss == 0 -> "✓ 安全"
+                    isExemptToday -> "免罚日"
+                    else -> "扣 -${formatTenths(penTenths)}"
+                },
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black
+            )
         }
     }
 }
