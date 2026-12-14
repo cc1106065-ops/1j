@@ -439,6 +439,9 @@ fun FocusFlowApp() {
         )
     }
     var todos by remember { mutableStateOf(TodoStore.load(context)) }
+    var googleTasksStatus by remember { mutableStateOf("Tasks 双向检测中") }
+    var googleTasksSyncTrigger by remember { mutableIntStateOf(0) }
+    val appScope = rememberCoroutineScope()
     var showNewTaskDialog by remember { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -979,6 +982,24 @@ fun FocusFlowApp() {
             totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
             rewardRedemptions = FocusRewardStore.loadRecords(context)
             weekGoal = DeepWorkStore.loadWeekGoal(context)
+            val prevTodosMap = todos.associateBy { it.id }
+            val loadedTodos = TodoStore.load(context)
+            todos = loadedTodos
+            if (rootGranted && focusSettings.rootEnabled) {
+                loadedTodos.forEach { t ->
+                    val oldT = prevTodosMap[t.id]
+                    if (t.id.startsWith("gtask_") && oldT != null && oldT.done != t.done) {
+                        appScope.launch {
+                            GoogleTasksSyncHelper.pushToggleToGoogleTasks(
+                                context = context,
+                                todoId = t.id,
+                                newDone = t.done,
+                                allowRoot = true
+                            )
+                        }
+                    }
+                }
+            }
             if (mergedSettings != null) {
                 focusSettings = mergedSettings
             }
@@ -987,8 +1008,32 @@ fun FocusFlowApp() {
         }
     }
 
+    // Google Tasks 实时监测（每 5 秒检测谷歌 Tasks 任务软件数据库 & 日历 Tasks，检测到新任务自动写入任务栏）
+    val currentTodosState = rememberUpdatedState(todos)
+    LaunchedEffect(rootGranted, hasCalendarPerm, focusSettings.rootEnabled, googleTasksSyncTrigger) {
+        val isManual = googleTasksSyncTrigger > 0
+        while (true) {
+            val res = GoogleTasksSyncHelper.pollAndMerge(
+                context = context,
+                currentTodos = currentTodosState.value,
+                allowRoot = rootGranted && focusSettings.rootEnabled,
+                hasCalendarPerm = hasCalendarPerm,
+                forceReload = isManual
+            )
+            googleTasksStatus = res.statusText
+            if (res.changed) {
+                todos = res.mergedTodos
+                TodoStore.save(context, res.mergedTodos)
+                if (res.addedCount > 0) {
+                    toastMessage = "已从 Google Tasks 自动同步 ${res.addedCount} 条新任务"
+                }
+            }
+            delay(5000L)
+        }
+    }
+
     var localSyncBootstrapped by remember { mutableStateOf(false) }
-    LaunchedEffect(deepWorkRecords, idleMicroCounts, totalMicroChecks, rewardRedemptions, weekGoal) {
+    LaunchedEffect(deepWorkRecords, idleMicroCounts, totalMicroChecks, rewardRedemptions, weekGoal, todos) {
         if (!localSyncBootstrapped) {
             localSyncBootstrapped = true
             return@LaunchedEffect
@@ -1551,15 +1596,35 @@ fun FocusFlowApp() {
         when (selectedTab) {
             0 -> TodoScreen(
                 todos = todos,
+                googleTasksStatus = googleTasksStatus,
                 pomodoroWorkMinutes = focusSettings.pomodoroWorkMinutes,
                 pomodoroBreakMinutes = focusSettings.pomodoroBreakMinutes,
                 pomodoroTotalRounds = focusSettings.pomodoroTotalRounds,
                 bottomPad = if (dockVisible) 96.dp else 20.dp,
+                onSyncGoogleTasks = {
+                    googleTasksSyncTrigger += 1
+                    toastMessage = "正在立即读取 Google Tasks…"
+                },
                 onToggle = { id ->
-                    todos = todos.map { if (it.id == id) it.copy(done = !it.done) else it }
-                    TodoStore.save(context, todos)
+                    val target = todos.firstOrNull { it.id == id }
+                    val nextDone = !(target?.done ?: false)
+                    val updated = todos.map { if (it.id == id) it.copy(done = nextDone) else it }
+                    todos = updated
+                    TodoStore.save(context, updated)
+                    if (id.startsWith("gtask_")) {
+                        appScope.launch {
+                            val msg = GoogleTasksSyncHelper.pushToggleToGoogleTasks(
+                                context = context,
+                                todoId = id,
+                                newDone = nextDone,
+                                allowRoot = rootGranted && focusSettings.rootEnabled
+                            )
+                            if (!msg.isNullOrBlank()) toastMessage = msg
+                        }
+                    }
                 },
                 onDelete = { id ->
+                    GoogleTasksSyncHelper.markDismissed(context, id)
                     todos = todos.filterNot { it.id == id }
                     TodoStore.save(context, todos)
                 },
@@ -2000,8 +2065,22 @@ fun FocusFlowApp() {
                 isPersistent = focusSettings.schedulePeekDurationSec == 0,
                 onToggleEventDone = toggleCalendarEventDone,
                 onToggleTodo = { id ->
-                    todos = todos.map { if (it.id == id) it.copy(done = !it.done) else it }
-                    TodoStore.save(context, todos)
+                    val target = todos.firstOrNull { it.id == id }
+                    val nextDone = !(target?.done ?: false)
+                    val updated = todos.map { if (it.id == id) it.copy(done = nextDone) else it }
+                    todos = updated
+                    TodoStore.save(context, updated)
+                    if (id.startsWith("gtask_")) {
+                        appScope.launch {
+                            val msg = GoogleTasksSyncHelper.pushToggleToGoogleTasks(
+                                context = context,
+                                todoId = id,
+                                newDone = nextDone,
+                                allowRoot = rootGranted && focusSettings.rootEnabled
+                            )
+                            if (!msg.isNullOrBlank()) toastMessage = msg
+                        }
+                    }
                 },
                 onAddTodoClick = { showNewTaskDialog = true },
                 onOpenScoreboard = {
@@ -3410,10 +3489,12 @@ fun CalendarScreen(
 @Composable
 fun TodoScreen(
     todos: List<TodoItem>,
+    googleTasksStatus: String = "Tasks 实时检测中",
     pomodoroWorkMinutes: Int = 45,
     pomodoroBreakMinutes: Int = 10,
     pomodoroTotalRounds: Int = 4,
     bottomPad: Dp,
+    onSyncGoogleTasks: () -> Unit = {},
     onToggle: (String) -> Unit,
     onDelete: (String) -> Unit,
     onStartFocus: (TodoItem) -> Unit,
@@ -3434,7 +3515,35 @@ fun TodoScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("待办清单", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = InkBlack)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("待办清单", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = InkBlack)
+                Row(
+                    modifier = Modifier
+                        .padding(top = 3.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFFEFF6FF))
+                        .border(1.dp, Color(0xFFBFDBFE), RoundedCornerShape(50))
+                        .clickable(onClick = onSyncGoogleTasks)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF2563EB))
+                    )
+                    Text(
+                        text = "Google Tasks · $googleTasksStatus（点此刷新）",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF1D4ED8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             Button(
                 onClick = onAddClick,
                 shape = RoundedCornerShape(50),

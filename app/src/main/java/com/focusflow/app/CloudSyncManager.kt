@@ -302,6 +302,20 @@ object CloudSyncManager {
             put("pokeDoubleUpActionIndex", settings.pokeDoubleUpActionIndex)
         }
         root.put("gestures", gObj)
+
+        // 5. 任务栏（含 Google Tasks 自动导入的任务）
+        val todosArr = JSONArray()
+        TodoStore.load(context).forEach { t ->
+            todosArr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("minutes", t.minutes)
+                    put("done", t.done)
+                }
+            )
+        }
+        root.put("todos", todosArr)
         return root
     }
 
@@ -505,6 +519,35 @@ object CloudSyncManager {
             currentSettings = merged
             updatedSettings = merged
             changed = true
+        }
+
+        // 6. 合并任务栏（含 Google Tasks 实时抓取的任务，按 ID 去重并集，已完成状态保留）
+        val remoteTodosArr = remote.optJSONArray("todos")
+        if (remoteTodosArr != null && remoteTodosArr.length() > 0) {
+            val localTodos = TodoStore.load(context)
+            val todoMap = LinkedHashMap<String, TodoItem>()
+            localTodos.forEach { todoMap[it.id] = it }
+            var todosChanged = false
+            for (i in 0 until remoteTodosArr.length()) {
+                val to = remoteTodosArr.optJSONObject(i) ?: continue
+                val id = to.optString("id", "")
+                val title = to.optString("title", "").trim()
+                if (id.isBlank() || title.isBlank()) continue
+                val mins = to.optInt("minutes", 25).coerceIn(1, 300)
+                val rDone = to.optBoolean("done", false)
+                val existing = todoMap[id]
+                if (existing == null) {
+                    todoMap[id] = TodoItem(id = id, title = title, minutes = mins, done = rDone)
+                    todosChanged = true
+                } else if (rDone && !existing.done) {
+                    todoMap[id] = existing.copy(done = true)
+                    todosChanged = true
+                }
+            }
+            if (todosChanged) {
+                TodoStore.save(context, todoMap.values.toList())
+                changed = true
+            }
         }
 
         val mergedWeight = computeDataWeight(mergedDeepWork, mergedMicro, mergedRedemptions)
