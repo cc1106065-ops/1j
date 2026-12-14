@@ -436,6 +436,7 @@ object FocusRewardStore {
     private const val KEY_THEME = "reward_theme_idx"
     private const val KEY_LAYOUT = "reward_layout_idx"
     private const val KEY_FREE_TIME_PURPOSE = "free_time_purpose_idx"
+    private const val KEY_COINS_PER_HOUR_TENTHS = "coins_per_hour_tenths"
 
     private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     private val hmFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -475,6 +476,19 @@ object FocusRewardStore {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putInt(KEY_FREE_TIME_PURPOSE, index.coerceIn(0, FreeTimePurposes.lastIndex))
+            .apply()
+    }
+
+    /** 自定义 1 小时专注 = X 专注币（tenths：10=1.0, 15=1.5, 20=2.0, 30=3.0, 40=4.0, 50=5.0） */
+    fun loadCoinsPerHourTenths(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_COINS_PER_HOUR_TENTHS, 10).coerceIn(5, 100)
+    }
+
+    fun saveCoinsPerHourTenths(context: Context, tenths: Int) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_COINS_PER_HOUR_TENTHS, tenths.coerceIn(5, 100))
             .apply()
     }
 
@@ -553,18 +567,23 @@ fun formatYuanFromTenths(tenths: Int): String {
     return if (centsTenths % 10 == 0) "${centsTenths / 10}" else "${centsTenths / 10}.${centsTenths % 10}"
 }
 
+val CoinRatePresetsTenths: List<Int> = listOf(10, 15, 20, 30, 40, 50)
+
 @Composable
 fun FocusRewardScreen(
     deepWorkRecords: Map<String, DeepWorkDayRecord>,
     redemptions: List<RewardRedemptionRecord>,
     totalMicroChecks: Int = 0,
     todayMicroChecks: Int = 0,
+    coinsPerHourTenths: Int = 10,
     themeIndex: Int,
     bottomPad: Dp,
     onSelectTheme: (Int) -> Unit,
+    onChangeCoinsPerHourTenths: (Int) -> Unit = {},
     onRedeem: (FocusRewardItem) -> Unit,
     onUndoRedemption: (RewardRedemptionRecord) -> Unit,
-    onGoScoreboard: () -> Unit
+    onGoScoreboard: () -> Unit,
+    onGoHabits: () -> Unit = {}
 ) {
     val cfg = LocalConfiguration.current
     val isLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -576,9 +595,10 @@ fun FocusRewardScreen(
     var selectedPurposeIndex by remember { mutableIntStateOf(FocusRewardStore.loadFreeTimePurposeIndex(context)) }
 
     val todayKey = remember { FocusRewardStore.todayKey() }
-    val todayEarnedTenths = (deepWorkRecords[todayKey]?.completedHours?.size ?: 0) * 10 + todayMicroChecks
-    val totalEarnedTenths = remember(deepWorkRecords, totalMicroChecks) {
-        deepWorkRecords.values.sumOf { it.completedHours.size } * 10 + totalMicroChecks
+    val safeRateTenths = coinsPerHourTenths.coerceIn(5, 100)
+    val todayEarnedTenths = (deepWorkRecords[todayKey]?.completedHours?.size ?: 0) * safeRateTenths + todayMicroChecks
+    val totalEarnedTenths = remember(deepWorkRecords, totalMicroChecks, safeRateTenths) {
+        deepWorkRecords.values.sumOf { it.completedHours.size } * safeRateTenths + totalMicroChecks
     }
     val totalSpentTenths = remember(redemptions) {
         redemptions.sumOf { it.costTenths }
@@ -619,7 +639,7 @@ fun FocusRewardScreen(
                             color = theme.titleColor
                         )
                         Text(
-                            text = "1 小时专注 = 1 专注币 (¥8) · 1 次微行动 = 0.1 币 (¥0.8)",
+                            text = "1 小时专注 = ${formatTenths(safeRateTenths)} 专注币 · 1 次微行动 = 0.1 币",
                             fontSize = 11.sp,
                             color = theme.subColor,
                             maxLines = 1,
@@ -627,6 +647,16 @@ fun FocusRewardScreen(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(theme.pillBg)
+                                .border(1.dp, theme.pillBorder, RoundedCornerShape(50))
+                                .clickable(onClick = onGoHabits)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("喝水台", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = theme.pillText)
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -784,6 +814,50 @@ fun FocusRewardScreen(
                             HeroStatCol("今日完成", "+${formatTenths(todayEarnedTenths)}", theme.heroText, theme.heroSubText)
                             HeroStatCol("累计赚到", formatTenths(totalEarnedTenths), theme.heroText, theme.heroSubText)
                             HeroStatCol("累计已换", formatTenths(totalSpentTenths), theme.heroText, theme.heroSubText)
+                        }
+                    }
+                }
+            }
+
+            // 3.2 自定义 1 小时专注兑换汇率（1 / 1.5 / 2 / 3 / 4 / 5 专注币）
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(theme.cardBg)
+                        .border(1.dp, theme.cardBorder, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "1小时专注 =",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = theme.subColor
+                    )
+                    CoinRatePresetsTenths.forEach { preset ->
+                        val active = safeRateTenths == preset
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) theme.accentColor else theme.pillBg)
+                                .border(
+                                    1.dp,
+                                    if (active) theme.accentColor else theme.pillBorder,
+                                    RoundedCornerShape(50)
+                                )
+                                .clickable { onChangeCoinsPerHourTenths(preset) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "${formatTenths(preset)} 币",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) theme.accentOnColor else theme.pillText
+                            )
                         }
                     }
                 }

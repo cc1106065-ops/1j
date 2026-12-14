@@ -316,6 +316,8 @@ object CloudSyncManager {
             )
         }
         root.put("todos", todosArr)
+        root.put("coinsPerHourTenths", FocusRewardStore.loadCoinsPerHourTenths(context))
+        root.put("lossAversion", LossAversionStore.exportConfigJson(context))
         return root
     }
 
@@ -490,6 +492,18 @@ object CloudSyncManager {
         if (remoteWeekGoal in 1..105 && remoteWeekGoal != DeepWorkStore.loadWeekGoal(context) && remoteWeight >= localWeight) {
             DeepWorkStore.saveWeekGoal(context, remoteWeekGoal)
             changed = true
+        }
+
+        // 4.5 自定义专注币汇率 & 损失厌恶微习惯配置同步
+        val remoteRate = remote.optInt("coinsPerHourTenths", 0)
+        if (remoteRate in 5..100 && remoteRate != FocusRewardStore.loadCoinsPerHourTenths(context) && remoteWeight >= localWeight) {
+            FocusRewardStore.saveCoinsPerHourTenths(context, remoteRate)
+            changed = true
+        }
+        remote.optJSONObject("lossAversion")?.let { laObj ->
+            if (LossAversionStore.importMergedConfigJson(context, laObj)) {
+                changed = true
+            }
         }
 
         // 5. 手势与核心设置同步（仅当开关打开且远端修改时间更新）

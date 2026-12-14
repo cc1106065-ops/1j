@@ -56,7 +56,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -422,6 +424,8 @@ fun FocusFlowApp() {
     var deepWorkRecords by remember { mutableStateOf(DeepWorkStore.loadAll(context)) }
     var rewardRedemptions by remember { mutableStateOf(FocusRewardStore.loadRecords(context)) }
     var rewardThemeIndex by remember { mutableIntStateOf(FocusRewardStore.loadThemeIndex(context)) }
+    var coinsPerHourTenths by remember { mutableIntStateOf(FocusRewardStore.loadCoinsPerHourTenths(context)) }
+    var lossAversionConfig by remember { mutableStateOf(LossAversionStore.loadConfig(context)) }
     var weekGoal by remember { mutableIntStateOf(DeepWorkStore.loadWeekGoal(context)) }
     val todayKey = DeepWorkStore.todayKey()
     val todayCompletedIds = deepWorkRecords[todayKey]?.completedEventIds ?: emptySet()
@@ -981,6 +985,8 @@ fun FocusFlowApp() {
             idleMicroCounts = IdleMicroActionStore.loadTodayCounts(context)
             totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
             rewardRedemptions = FocusRewardStore.loadRecords(context)
+            coinsPerHourTenths = FocusRewardStore.loadCoinsPerHourTenths(context)
+            lossAversionConfig = LossAversionStore.loadConfig(context)
             weekGoal = DeepWorkStore.loadWeekGoal(context)
             val prevTodosMap = todos.associateBy { it.id }
             val loadedTodos = TodoStore.load(context)
@@ -1033,7 +1039,33 @@ fun FocusFlowApp() {
     }
 
     var localSyncBootstrapped by remember { mutableStateOf(false) }
-    LaunchedEffect(deepWorkRecords, idleMicroCounts, totalMicroChecks, rewardRedemptions, weekGoal, todos) {
+    // 损失厌恶自动结算：跨天微习惯未达标扣币（每差1次-0.5币，带封顶与免罚日）+ 今日专注块失约扣1币
+    LaunchedEffect(syncedNowMs / 30_000L, calendarEvents, deepWorkRecords, lossAversionConfig) {
+        val nowMs = System.currentTimeMillis()
+        val todayKey = LossAversionStore.todayKey(nowMs)
+        val pastMicro = LossAversionStore.settlePastMicroHabitsIfNeeded(
+            context = context,
+            currentRecords = rewardRedemptions,
+            nowMs = nowMs
+        )
+        val missedBlocks = LossAversionStore.checkAndSettleMissedFocusBlocks(
+            context = context,
+            todayEvents = calendarEvents,
+            todayRecord = deepWorkRecords[todayKey],
+            currentRecords = rewardRedemptions + pastMicro,
+            nowMs = nowMs
+        )
+        val added = pastMicro + missedBlocks
+        if (added.isNotEmpty()) {
+            val updated = (added + rewardRedemptions).sortedByDescending { it.timestampMs }
+            rewardRedemptions = updated
+            FocusRewardStore.saveRecords(context, updated)
+            val totalDeduct = added.sumOf { it.costTenths }
+            toastMessage = "损失厌恶结算：已扣 -${formatTenths(totalDeduct)} 专注币（${added.first().title}）"
+        }
+    }
+
+    LaunchedEffect(deepWorkRecords, idleMicroCounts, totalMicroChecks, rewardRedemptions, weekGoal, todos, coinsPerHourTenths, lossAversionConfig) {
         if (!localSyncBootstrapped) {
             localSyncBootstrapped = true
             return@LaunchedEffect
@@ -1705,6 +1737,7 @@ fun FocusFlowApp() {
                 redemptions = rewardRedemptions,
                 totalMicroChecks = totalMicroChecks,
                 todayMicroChecks = idleMicroCounts.values.sum(),
+                coinsPerHourTenths = coinsPerHourTenths,
                 themeIndex = rewardThemeIndex,
                 bottomPad = if (dockVisible) 96.dp else 20.dp,
                 onSelectTheme = { idx ->
@@ -1712,8 +1745,13 @@ fun FocusFlowApp() {
                     FocusRewardStore.saveThemeIndex(context, idx)
                     toastMessage = "奖励页已切换皮肤：${RewardStoreThemes[idx.coerceIn(0, RewardStoreThemes.lastIndex)].name}"
                 },
+                onChangeCoinsPerHourTenths = { nextRate ->
+                    coinsPerHourTenths = nextRate
+                    FocusRewardStore.saveCoinsPerHourTenths(context, nextRate)
+                    toastMessage = "已设置：1 小时专注 = ${formatTenths(nextRate)} 专注币"
+                },
                 onRedeem = { item ->
-                    val totalEarnedTenths = deepWorkRecords.values.sumOf { it.completedHours.size } * 10 + totalMicroChecks
+                    val totalEarnedTenths = deepWorkRecords.values.sumOf { it.completedHours.size } * coinsPerHourTenths + totalMicroChecks
                     val totalSpentTenths = rewardRedemptions.sumOf { it.costTenths }
                     val balanceTenths = (totalEarnedTenths - totalSpentTenths).coerceAtLeast(0)
                     val needTenths = item.costTenths
@@ -1781,8 +1819,74 @@ fun FocusFlowApp() {
                     }
                     toastMessage = "已撤销「${rec.title}」，退回 +${formatTenths(rec.costTenths)} 专注币"
                 },
-                onGoScoreboard = { selectedTab = 3 }
+                onGoScoreboard = { selectedTab = 3 },
+                onGoHabits = { selectedTab = 5 }
             )
+            5 -> {
+                val totalEarnedTenths = deepWorkRecords.values.sumOf { it.completedHours.size } * coinsPerHourTenths + totalMicroChecks
+                val totalSpentTenths = rewardRedemptions.sumOf { it.costTenths }
+                val availableTenths = (totalEarnedTenths - totalSpentTenths).coerceAtLeast(0)
+                val todayKey = LossAversionStore.todayKey(syncedNowMs)
+                HabitLossAversionScreen(
+                    counts = idleMicroCounts,
+                    config = lossAversionConfig,
+                    availableTenths = availableTenths,
+                    todayEvents = calendarEvents,
+                    todayRecord = deepWorkRecords[todayKey],
+                    nowMs = syncedNowMs,
+                    bottomPad = if (dockVisible) 96.dp else 20.dp,
+                    onCheckIn = { item ->
+                        val remSec = LossAversionStore.cooldownRemainingSec(
+                            context = context,
+                            actionId = item.id,
+                            cooldownMinutes = lossAversionConfig.cooldownMinutes
+                        )
+                        if (remSec > 0) {
+                            val m = remSec / 60
+                            val sec = remSec % 60
+                            toastMessage = "「${item.title}」防刷冷却中，还剩 ${m}分${sec}秒"
+                        } else {
+                            val curCount = (idleMicroCounts[item.id] ?: 0) + 1
+                            val nextMap = idleMicroCounts.toMutableMap().apply { put(item.id, curCount) }
+                            idleMicroCounts = nextMap
+                            IdleMicroActionStore.saveTodayCounts(context, nextMap)
+                            totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                            LossAversionStore.recordCheckTimestamp(context, item.id)
+                            if (focusSettings.pokeFeedbackVibrate) {
+                                VibrationHelper.vibrateCustom(
+                                    context = context,
+                                    durationMs = 45,
+                                    gapMs = 30,
+                                    count = 1,
+                                    amplitudePercent = focusSettings.vibrateAmplitude
+                                )
+                            }
+                            val target = lossAversionConfig.targets[item.id] ?: 0
+                            toastMessage = if (target > 0 && curCount >= target) {
+                                "「${item.title}」已达标 ($curCount/$target) · 今日安全 ✓"
+                            } else {
+                                "「${item.title}」+1 (+0.1币，今日 $curCount" + (if (target > 0) "/$target" else "") + "次)"
+                            }
+                        }
+                    },
+                    onDecrement = { item ->
+                        val curCount = idleMicroCounts[item.id] ?: 0
+                        if (curCount > 0) {
+                            val nextMap = idleMicroCounts.toMutableMap()
+                            if (curCount <= 1) nextMap.remove(item.id) else nextMap[item.id] = curCount - 1
+                            idleMicroCounts = nextMap
+                            IdleMicroActionStore.saveTodayCounts(context, nextMap)
+                            totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
+                            toastMessage = "已撤回 1 次「${item.title}」"
+                        }
+                    },
+                    onUpdateConfig = { nextCfg ->
+                        lossAversionConfig = nextCfg
+                        LossAversionStore.saveConfig(context, nextCfg)
+                    },
+                    onGoRewards = { selectedTab = 4 }
+                )
+            }
             else -> FocusScreen(
                 timerState = timerState,
                 styleConfigs = styleConfigs,
@@ -3360,20 +3464,9 @@ fun CalendarScreen(
             .padding(horizontal = 24.dp)
             .padding(top = 24.dp, bottom = bottomPad)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("今日日历", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = InkBlack)
-                Text("$dateTitle · 自动实时同步", fontSize = 13.sp, color = SubGray)
-            }
-            if (hasPermission) {
-                TextButton(onClick = onRefresh) {
-                    Text("立即同步", color = LavenderProgress, fontWeight = FontWeight.Medium)
-                }
-            }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text("今日日历", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = InkBlack)
+            Text(dateTitle, fontSize = 13.sp, color = SubGray)
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -3556,73 +3649,6 @@ fun TodoScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 番茄钟「干活 + 休息自动循环」一键启动卡片（独立运行，不碰谷歌日历）
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFFEAF6EE))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "番茄自动循环 · 干活 ${pomodoroWorkMinutes}分 ⇄ 休息 ${pomodoroBreakMinutes}分",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1B4332)
-                    )
-                    Text(
-                        text = "$roundsLabel · 到点自动切护眼绿休息页，随时可退出恢复日历",
-                        fontSize = 11.sp,
-                        color = Color(0xFF3E6B56)
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xFF2D6A4F))
-                        .clickable {
-                            onStartPomodoro("深度番茄专注", pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroTotalRounds)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text("开始循环", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    Triple(25, 5, "25+5 经典"),
-                    Triple(45, 10, "45+10 深度"),
-                    Triple(50, 10, "50+10 长专注")
-                ).forEach { (w, b, label) ->
-                    val selected = pomodoroWorkMinutes == w && pomodoroBreakMinutes == b
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selected) Color(0xFF1B4332) else Color(0xFFD5EEDD))
-                            .clickable { onSelectPomodoroPreset(w, b) }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color.White else Color(0xFF1B4332)
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
         if (todos.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -3665,11 +3691,6 @@ fun TodoScreen(
                         TextButton(onClick = { onStartFocus(item) }) {
                             Text("专注", color = LavenderProgress, fontSize = 13.sp)
                         }
-                        TextButton(onClick = {
-                            onStartPomodoro(item.title, item.minutes.coerceIn(5, 180), pomodoroBreakMinutes, pomodoroTotalRounds)
-                        }) {
-                            Text("番茄", color = Color(0xFF2D6A4F), fontSize = 13.sp)
-                        }
                         TextButton(onClick = { onDelete(item.id) }) {
                             Text("删", color = SubGray, fontSize = 13.sp)
                         }
@@ -3694,60 +3715,55 @@ fun BottomCapsuleBar(
             .shadow(10.dp, RoundedCornerShape(50), ambientColor = Color(0x1A000000))
             .clip(RoundedCornerShape(50))
             .background(BgWhite)
-            .padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TabPill(selected = selectedTab == 0, onClick = { onSelect(0) }) {
-            TodoIcon(active = selectedTab == 0)
-        }
-        TabPill(selected = selectedTab == 1, onClick = { onSelect(1) }) {
-            CalendarIcon(active = selectedTab == 1)
-        }
-        TabPill(selected = selectedTab == 2, onClick = { onSelect(2) }) {
-            FocusRingIcon(active = selectedTab == 2)
-        }
-        TabPill(selected = selectedTab == 3, onClick = { onSelect(3) }) {
-            ScoreboardIcon(active = selectedTab == 3)
-        }
-        TabPill(selected = selectedTab == 4, onClick = { onSelect(4) }) {
-            RewardGiftIcon(active = selectedTab == 4)
-        }
-        TabPill(selected = false, onClick = onEditClick) {
-            EditSlidersIcon()
-        }
-        TabPill(selected = false, onClick = onSettingsClick) {
-            Box(contentAlignment = Alignment.TopEnd) {
-                SettingsGearIcon()
-                if (hasUpdateBadge) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFE53935))
-                    )
-                }
-            }
-        }
+        TextTabPill(label = "日历", selected = selectedTab == 1, onClick = { onSelect(1) })
+        TextTabPill(label = "专注", selected = selectedTab == 2, onClick = { onSelect(2) })
+        TextTabPill(label = "记分", selected = selectedTab == 3, onClick = { onSelect(3) })
+        TextTabPill(label = "兑换", selected = selectedTab == 4, onClick = { onSelect(4) })
+        TextTabPill(label = "喝水", selected = selectedTab == 5, onClick = { onSelect(5) })
+        TextTabPill(label = "外观", selected = false, onClick = onEditClick)
+        TextTabPill(label = "设置", selected = false, showBadge = hasUpdateBadge, onClick = onSettingsClick)
     }
 }
 
 @Composable
-private fun TabPill(
+private fun TextTabPill(
+    label: String,
     selected: Boolean,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit
+    showBadge: Boolean = false,
+    onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .width(46.dp)
-            .height(44.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(50))
-            .background(if (selected) PillSelected else Color.Transparent)
-            .clickable(onClick = onClick),
+            .background(if (selected) InkBlack else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        content()
+        Box(contentAlignment = Alignment.TopEnd) {
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) Color.White else TextMuted,
+                maxLines = 1
+            )
+            if (showBadge) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = 5.dp, y = (-2).dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE53935))
+                )
+            }
+        }
     }
 }
 
@@ -3842,6 +3858,29 @@ private fun FocusRingIcon(active: Boolean) {
         val stroke = 2.6.dp.toPx()
         drawArc(Color(0xFFD5D5DA), -90f, 360f, false, style = Stroke(stroke))
         drawArc(activeColor, -90f, 150f, false, style = Stroke(stroke, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+private fun HabitDropIcon(active: Boolean) {
+    val strokeColor = if (active) Color(0xFF0EA5E9) else TextMuted
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.50f, h * 0.12f)
+            cubicTo(w * 0.20f, h * 0.48f, w * 0.18f, h * 0.86f, w * 0.50f, h * 0.88f)
+            cubicTo(w * 0.82f, h * 0.86f, w * 0.80f, h * 0.48f, w * 0.50f, h * 0.12f)
+            close()
+        }
+        if (active) {
+            drawPath(path = path, color = strokeColor.copy(alpha = 0.22f))
+        }
+        drawPath(
+            path = path,
+            color = strokeColor,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }
 
