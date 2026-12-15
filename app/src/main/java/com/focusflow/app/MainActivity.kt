@@ -2006,6 +2006,12 @@ fun FocusFlowApp() {
                         IdleMicroActionStore.saveTodayCounts(context, nextMap)
                         totalMicroChecks = IdleMicroActionStore.loadAllTimeTotalChecks(context)
                         LossAversionStore.recordCheckTimestamp(context, item.id)
+                        val totalEarnedTenths = deepWorkRecords.values.sumOf { it.completedHours.size } * coinsPerHourTenths + totalMicroChecks
+                        val totalSpentTenths = rewardRedemptions.sumOf { it.costTenths }
+                        val balanceTenths = (totalEarnedTenths - totalSpentTenths).coerceAtLeast(0)
+                        val target = lossAversionConfig.targets[item.id] ?: 0
+                        val savedHint = if (target > 0 && nextCount <= target) " · 少扣0.5币" else ""
+                        toastMessage = "「${item.title}」余额 +0.1 币 (+0.8元)$savedHint · 当前余额 ${formatTenths(balanceTenths)} 币"
                         if (focusSettings.pokeFeedbackVibrate) {
                             VibrationHelper.vibrateCustom(
                                 context = context,

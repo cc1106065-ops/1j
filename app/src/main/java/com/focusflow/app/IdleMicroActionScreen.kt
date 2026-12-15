@@ -940,7 +940,7 @@ fun IdleMicroActionScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = if (autoUndo.fingerCount > 0) "手势[${autoUndo.fingerCount}] 已打卡「${autoUndo.item.title}」" else "已打卡「${autoUndo.item.title}」",
+                        text = if (autoUndo.fingerCount > 0) "手势[${autoUndo.fingerCount}]「${autoUndo.item.title}」余额 +0.1 币" else "「${autoUndo.item.title}」余额 +0.1 币",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
