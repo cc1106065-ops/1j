@@ -1350,14 +1350,24 @@ fun FocusFlowApp() {
         val isPeekAction = action == TouchAction.SHOW_SCHEDULE_20S ||
             action == TouchAction.SHOW_TASKS_PEEK ||
             action == TouchAction.SHOW_SCHEDULE_AND_TASKS
-        if (isPeekAction) {
+        // 只要当前不在喝水/时间主界面（例如在专注奖励兑换台、日历、记分、外观、设置等任意页面），虚晃刘海一下一律直接返回主界面
+        val isOnOtherPage = showSettingsPanel || showEditPanel || selectedTab != 2
+        if (isOnOtherPage) {
+            showSettingsPanel = false
+            showEditPanel = false
+            schedulePeekOpen = false
+            schedulePeekSec = 0
+            lastProxWaveScheduleMs = 0L
+            selectedTab = 2
+            toastMessage = if (isIdleClockMode && !idleMicroDismissed) "✋ 刘海虚晃：已返回喝水主界面" else "✋ 刘海虚晃：已返回时间主界面"
+        } else if (isPeekAction) {
             val nowMs = System.currentTimeMillis()
             when {
                 !schedulePeekOpen -> {
                     openSchedulePeek(0)
                     lastProxWaveScheduleMs = nowMs
                 }
-                schedulePeekTab == 0 && (nowMs - lastProxWaveScheduleMs) <= 3000L -> {
+                schedulePeekTab == 0 -> {
                     openSchedulePeek(1)
                     lastProxWaveScheduleMs = 0L
                 }
@@ -1365,6 +1375,7 @@ fun FocusFlowApp() {
                     schedulePeekOpen = false
                     schedulePeekSec = 0
                     lastProxWaveScheduleMs = 0L
+                    toastMessage = if (isIdleClockMode && !idleMicroDismissed) "✋ 刘海虚晃：已返回喝水主界面" else "✋ 刘海虚晃：已返回时间主界面"
                 }
             }
         } else {
