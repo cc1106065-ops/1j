@@ -1,6 +1,8 @@
 package com.focusflow.app
 
+import android.content.ContentUris
 import android.content.Context
+import android.provider.CalendarContract
 import android.content.res.Configuration
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -67,10 +69,11 @@ object LossAversionStore {
     private const val KEY_INSTALLED_AT_MS = "installed_at_ms"
     private const val KEY_SETTLED_MICRO_DATES = "settled_micro_dates_json"
     private const val KEY_SETTLED_EVENT_KEYS = "settled_event_keys_json"
+    private const val KEY_REFUND_45M_DONE = "refund_le_45m_penalties_v1_done"
 
     const val MICRO_PENALTY_TENTHS_PER_MISS = 5   // 每次未达标扣 0.5 专注币
     const val FOCUS_BLOCK_PENALTY_TENTHS = 10     // 专注块失约扣 1.0 专注币
-    const val MIN_FOCUS_BLOCK_MINUTES = 25        // 低于 25 分钟（如 10 分钟准备）不视作专注块
+    const val MIN_FOCUS_BLOCK_MINUTES = 45        // 仅严格超过 45 分钟（>45分钟）的任务才参与失约扣币，<=45分钟一律不扣
 
     private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     private val hmFmt = SimpleDateFormat("HH:mm", Locale.US)
@@ -301,7 +304,7 @@ object LossAversionStore {
 
     /** 智能识别日程是否为「专注块」（过滤掉 10 分钟“准备”、休息、洗漱等非专注日程） */
     fun isFocusBlockEvent(ev: CalendarTask): Boolean {
-        if (ev.durationMinutes < MIN_FOCUS_BLOCK_MINUTES) return false
+        if (ev.durationMinutes <= MIN_FOCUS_BLOCK_MINUTES) return false
         val t = ev.title.trim()
         if (t.isBlank()) return false
         if (nonFocusKeywords.any { kw -> t.contains(kw, ignoreCase = true) }) return false
@@ -439,6 +442,91 @@ object LossAversionStore {
             prefs.edit().putString(KEY_SETTLED_EVENT_KEYS, writeStringSetJson(settledKeys)).apply()
         }
         return newPenalties
+    }
+
+    /**
+     * 一次性自动退回历史中「未超过 45 分钟（<=45分钟）」日程产生的专注块失约扣币，把之前扣的分全加回来。
+     * 返回 Triple(更新后的记录列表, 退回笔数, 退回总 tenths)；若无需退回返回 null。
+     */
+    fun refundShortFocusBlockPenaltiesOnce(
+        context: Context,
+        todayEvents: List<CalendarTask>,
+        currentRecords: List<RewardRedemptionRecord>
+    ): Triple<List<RewardRedemptionRecord>, Int, Int>? {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_REFUND_45M_DONE, false)) return null
+
+        val focusPenalties = currentRecords.filter { it.itemId == "penalty_focus_block" }
+        if (focusPenalties.isEmpty()) {
+            prefs.edit().putBoolean(KEY_REFUND_45M_DONE, true).apply()
+            return null
+        }
+
+        // 收集今日 + 近 30 天日历事件时长，精准核对每条历史扣分对应的任务时长
+        val durationById = mutableMapOf<String, Int>()
+        val durationByDateTitle = mutableMapOf<String, Int>()
+        todayEvents.forEach { ev ->
+            durationById[ev.id] = ev.durationMinutes
+            val dk = dayFmt.format(Date(ev.startMillis))
+            durationByDateTitle["${dk}_${ev.title.take(14)}"] = ev.durationMinutes
+        }
+
+        try {
+            val nowMs = System.currentTimeMillis()
+            val startMs = nowMs - 30L * 24L * 3600L * 1000L
+            val endMs = nowMs + 24L * 3600L * 1000L
+            val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+            ContentUris.appendId(builder, startMs)
+            ContentUris.appendId(builder, endMs)
+            val proj = arrayOf(
+                CalendarContract.Instances.EVENT_ID,
+                CalendarContract.Instances.TITLE,
+                CalendarContract.Instances.BEGIN,
+                CalendarContract.Instances.END
+            )
+            context.contentResolver.query(builder.build(), proj, null, null, null)?.use { c ->
+                val iId = c.getColumnIndex(CalendarContract.Instances.EVENT_ID)
+                val iTitle = c.getColumnIndex(CalendarContract.Instances.TITLE)
+                val iBegin = c.getColumnIndex(CalendarContract.Instances.BEGIN)
+                val iEnd = c.getColumnIndex(CalendarContract.Instances.END)
+                while (c.moveToNext()) {
+                    val b = if (iBegin >= 0) c.getLong(iBegin) else 0L
+                    val e = if (iEnd >= 0) c.getLong(iEnd) else 0L
+                    if (b <= 0L || e <= b) continue
+                    val durMin = ((e - b) / 60_000L).toInt().coerceAtLeast(1)
+                    val evId = if (iId >= 0) c.getLong(iId).toString() else ""
+                    val title = if (iTitle >= 0) c.getString(iTitle)?.trim().orEmpty() else ""
+                    if (evId.isNotBlank()) durationById[evId] = durMin
+                    if (title.isNotBlank()) {
+                        val dk = dayFmt.format(Date(b))
+                        durationByDateTitle["${dk}_${title.take(14)}"] = durMin
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        // 若日历尚未加载完成（两条来源都为空），先不置完成标记，等下一次 tick 再核对
+        if (durationById.isEmpty() && durationByDateTitle.isEmpty()) return null
+
+        val refundedIds = mutableSetOf<String>()
+        var refundedTenths = 0
+        focusPenalties.forEach { rec ->
+            val prefix = "penalty_focus_${rec.dateKey}_"
+            val evId = if (rec.id.startsWith(prefix)) rec.id.removePrefix(prefix) else ""
+            val titlePart = rec.title.substringAfter("· ", "").trim()
+            val durMin = durationById[evId] ?: durationByDateTitle["${rec.dateKey}_$titlePart"]
+            if (durMin != null && durMin <= MIN_FOCUS_BLOCK_MINUTES) {
+                refundedIds.add(rec.id)
+                refundedTenths += rec.costTenths
+            }
+        }
+
+        prefs.edit().putBoolean(KEY_REFUND_45M_DONE, true).apply()
+        if (refundedIds.isEmpty()) return null
+
+        val updated = currentRecords.filterNot { it.id in refundedIds }
+        return Triple(updated, refundedIds.size, refundedTenths)
     }
 
     private fun readStringSetJson(raw: String?): Set<String> {
@@ -760,7 +848,7 @@ fun HabitLossAversionScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "今日专注块失约监督（≥25分钟 · 失约 -1 币）",
+                            text = "今日专注块失约监督（≥超过45分钟 · 失约 -1 币）",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Black,
                             color = Color(0xFFF1F5F9)
@@ -773,7 +861,7 @@ fun HabitLossAversionScreen(
                     }
                     if (focusBlocks.isEmpty()) {
                         Text(
-                            text = "今天日历里暂未检测到 ≥25 分钟的专注块日程。",
+                            text = "今天日历里暂未检测到 ≥超过 45 分钟的专注块日程。",
                             fontSize = 12.sp,
                             color = Color(0xFF94A3B8)
                         )
@@ -1374,7 +1462,7 @@ fun LossAversionControlDialog(
                     color = Color(0xFF94A3B8)
                 )
                 if (focusBlocks.isEmpty()) {
-                    Text("今天暂无 ≥25 分钟的专注块日程", fontSize = 11.sp, color = Color(0xFF64748B))
+                    Text("今天暂无 ≥超过 45 分钟的专注块日程", fontSize = 11.sp, color = Color(0xFF64748B))
                 } else {
                     focusBlocks.take(4).forEach { ev ->
                         val satisfied = LossAversionStore.isFocusBlockSatisfied(ev, todayRecord, config)

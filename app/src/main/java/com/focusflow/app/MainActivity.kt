@@ -423,6 +423,7 @@ fun FocusFlowApp() {
     val syncedNowMs = rememberSyncedClockNowMs()
     var deepWorkRecords by remember { mutableStateOf(DeepWorkStore.loadAll(context)) }
     var rewardRedemptions by remember { mutableStateOf(FocusRewardStore.loadRecords(context)) }
+    var realBalanceRecords by remember { mutableStateOf(RealBalanceStore.loadRecords(context)) }
     var rewardThemeIndex by remember { mutableIntStateOf(FocusRewardStore.loadThemeIndex(context)) }
     var coinsPerHourTenths by remember { mutableIntStateOf(FocusRewardStore.loadCoinsPerHourTenths(context)) }
     var lossAversionConfig by remember { mutableStateOf(LossAversionStore.loadConfig(context)) }
@@ -1043,21 +1044,35 @@ fun FocusFlowApp() {
     LaunchedEffect(syncedNowMs / 30_000L, calendarEvents, deepWorkRecords, lossAversionConfig) {
         val nowMs = System.currentTimeMillis()
         val todayKey = LossAversionStore.todayKey(nowMs)
+        val refundRes = LossAversionStore.refundShortFocusBlockPenaltiesOnce(
+            context = context,
+            todayEvents = calendarEvents,
+            currentRecords = rewardRedemptions
+        )
+        val baseRecords = if (refundRes != null) {
+            val (afterRefund, cnt, tenths) = refundRes
+            rewardRedemptions = afterRefund
+            FocusRewardStore.saveRecords(context, afterRefund)
+            toastMessage = "已退回 $cnt 笔 ≤45 分钟任务扣币 (+${formatTenths(tenths)} 专注币)"
+            afterRefund
+        } else {
+            rewardRedemptions
+        }
         val pastMicro = LossAversionStore.settlePastMicroHabitsIfNeeded(
             context = context,
-            currentRecords = rewardRedemptions,
+            currentRecords = baseRecords,
             nowMs = nowMs
         )
         val missedBlocks = LossAversionStore.checkAndSettleMissedFocusBlocks(
             context = context,
             todayEvents = calendarEvents,
             todayRecord = deepWorkRecords[todayKey],
-            currentRecords = rewardRedemptions + pastMicro,
+            currentRecords = baseRecords + pastMicro,
             nowMs = nowMs
         )
         val added = pastMicro + missedBlocks
         if (added.isNotEmpty()) {
-            val updated = (added + rewardRedemptions).sortedByDescending { it.timestampMs }
+            val updated = (added + baseRecords).sortedByDescending { it.timestampMs }
             rewardRedemptions = updated
             FocusRewardStore.saveRecords(context, updated)
             val totalDeduct = added.sumOf { it.costTenths }
@@ -1151,16 +1166,27 @@ fun FocusFlowApp() {
             toastMessage = if (isIdleClockMode && !idleMicroDismissed) "已返回喝水主界面" else "已返回时间主界面"
             return@rememberUpdatedState
         }
-        // 在专注奖励兑换台（selectedTab == 4）：使用用户自由配置的奖励台专属 往上戳 / 往下戳 动作（支持全部 15+ 项任选）
-        if (selectedTab == 4 && !showSettingsPanel && !showEditPanel && (dir == PokeDirection.UP || dir == PokeDirection.DOWN)) {
-            val actionIdx = if (dir == PokeDirection.UP) {
-                focusSettings.rewardPokeUpActionIndex
-            } else {
-                focusSettings.rewardPokeDownActionIndex
+        // 在专注奖励兑换台（selectedTab == 4）：往下戳一次直接进入「实体余额」界面；往上戳保持奖励台专属动作
+        if (selectedTab == 4 && !showSettingsPanel && !showEditPanel && dir == PokeDirection.DOWN) {
+            selectedTab = 6
+            if (focusSettings.pokeFeedbackVibrate) {
+                VibrationHelper.vibrateCustom(context, 40, 25, 1, focusSettings.vibrateAmplitude)
             }
-            val action = TouchAction.entries[actionIdx.coerceIn(0, TouchAction.entries.lastIndex)]
-            val prefix = if (dir == PokeDirection.UP) "奖励台 ↑ 往上戳" else "奖励台 ↓ 往下戳"
-            executeTouchAction(action, prefix)
+            toastMessage = "↓ 往下戳：打开实体余额"
+            return@rememberUpdatedState
+        }
+        if (selectedTab == 4 && !showSettingsPanel && !showEditPanel && dir == PokeDirection.UP) {
+            val action = TouchAction.entries[focusSettings.rewardPokeUpActionIndex.coerceIn(0, TouchAction.entries.lastIndex)]
+            executeTouchAction(action, "奖励台 ↑ 往上戳")
+            return@rememberUpdatedState
+        }
+        // 在实体余额界面（selectedTab == 6）：往上戳返回专注奖励兑换台
+        if (selectedTab == 6 && !showSettingsPanel && !showEditPanel && dir == PokeDirection.UP) {
+            selectedTab = 4
+            if (focusSettings.pokeFeedbackVibrate) {
+                VibrationHelper.vibrateCustom(context, 40, 25, 1, focusSettings.vibrateAmplitude)
+            }
+            toastMessage = "↑ 往上戳：返回专注奖励兑换台"
             return@rememberUpdatedState
         }
         if (dir == PokeDirection.CENTER && selectedTab == 2 && isIdleClockMode) {
@@ -1922,6 +1948,36 @@ fun FocusFlowApp() {
                     onGoRewards = { selectedTab = 4 }
                 )
             }
+            6 -> RealBalanceScreen(
+                records = realBalanceRecords,
+                themeIndex = rewardThemeIndex,
+                isLandscape = isLandscape,
+                bottomPad = if (dockVisible) 96.dp else 20.dp,
+                onAdjustBalance = { deltaYuan ->
+                    val rec = RealBalanceStore.createRecord(deltaYuan)
+                    val updated = listOf(rec) + realBalanceRecords
+                    realBalanceRecords = updated
+                    RealBalanceStore.saveRecords(context, updated)
+                    if (focusSettings.pokeFeedbackVibrate) {
+                        VibrationHelper.vibrateCustom(context, 30, 20, 1, focusSettings.vibrateAmplitude)
+                    }
+                    val total = updated.sumOf { it.deltaYuan }
+                    val signStr = if (deltaYuan > 0) "+¥$deltaYuan" else "-¥${-deltaYuan}"
+                    toastMessage = "实体余额 $signStr · 当前 ¥$total"
+                },
+                onUndoRecord = { recId ->
+                    val target = realBalanceRecords.firstOrNull { it.id == recId }
+                    if (target != null) {
+                        val updated = realBalanceRecords.filterNot { it.id == recId }
+                        realBalanceRecords = updated
+                        RealBalanceStore.saveRecords(context, updated)
+                        val total = updated.sumOf { it.deltaYuan }
+                        val signStr = if (target.deltaYuan > 0) "+¥${target.deltaYuan}" else "-¥${-target.deltaYuan}"
+                        toastMessage = "已撤销 $signStr · 当前实体余额 ¥$total"
+                    }
+                },
+                onBackToRewards = { selectedTab = 4 }
+            )
             else -> FocusScreen(
                 timerState = timerState,
                 styleConfigs = styleConfigs,
