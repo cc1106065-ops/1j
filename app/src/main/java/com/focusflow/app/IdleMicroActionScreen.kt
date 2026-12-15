@@ -739,6 +739,23 @@ fun IdleMicroActionScreen(
         }
     }
 
+    val nextUpcomingTask = remember(todayEvents, nowMs / 1000L) {
+        todayEvents
+            .filter { it.startMillis > nowMs }
+            .minByOrNull { it.startMillis }
+    }
+    val nextTaskLine = if (nextUpcomingTask != null) {
+        val secLeft = ((nextUpcomingTask.startMillis - nowMs) / 1000L).coerceAtLeast(0L).toInt()
+        val hh = secLeft / 3600
+        val mm = (secLeft % 3600) / 60
+        val ss = secLeft % 60
+        val remainStr = if (hh > 0) String.format(Locale.US, "%d:%02d:%02d", hh, mm, ss)
+        else String.format(Locale.US, "%02d:%02d", mm, ss)
+        "下一个：${nextUpcomingTask.title} · ${nextUpcomingTask.timeRange} · 还有 $remainStr"
+    } else {
+        ""
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -770,6 +787,7 @@ fun IdleMicroActionScreen(
                 clockM = clockM,
                 clockS = clockS,
                 metaLine = metaLine,
+                nextTaskLine = nextTaskLine,
                 counts = counts,
                 lossAversionConfig = lossAversionConfig,
                 nowMs = nowMs,
@@ -795,6 +813,7 @@ fun IdleMicroActionScreen(
                 clockM = clockM,
                 clockS = clockS,
                 metaLine = metaLine,
+                nextTaskLine = nextTaskLine,
                 counts = counts,
                 lossAversionConfig = lossAversionConfig,
                 nowMs = nowMs,
@@ -820,6 +839,7 @@ fun IdleMicroActionScreen(
                 clockM = clockM,
                 clockS = clockS,
                 metaLine = metaLine,
+                nextTaskLine = nextTaskLine,
                 counts = counts,
                 lossAversionConfig = lossAversionConfig,
                 nowMs = nowMs,
@@ -845,6 +865,7 @@ fun IdleMicroActionScreen(
                 clockM = clockM,
                 clockS = clockS,
                 metaLine = metaLine,
+                nextTaskLine = nextTaskLine,
                 counts = counts,
                 lossAversionConfig = lossAversionConfig,
                 nowMs = nowMs,
@@ -870,6 +891,7 @@ fun IdleMicroActionScreen(
                 clockM = clockM,
                 clockS = clockS,
                 metaLine = metaLine,
+                nextTaskLine = nextTaskLine,
                 summaryText = summaryText,
                 counts = counts,
                 lossAversionConfig = lossAversionConfig,
@@ -1056,6 +1078,7 @@ private fun IdleLayoutClassicSplit(
     clockM: String,
     clockS: String,
     metaLine: String,
+    nextTaskLine: String = "",
     summaryText: String,
     counts: Map<String, Int>,
     lossAversionConfig: LossAversionConfig = LossAversionConfig(),
@@ -1109,6 +1132,9 @@ private fun IdleLayoutClassicSplit(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("$clockH:$clockM", color = theme.clockMainColor, fontSize = 68.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp, maxLines = 1, softWrap = false)
                         Text(":$clockS", color = theme.clockSecColor, fontSize = 68.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp, maxLines = 1, softWrap = false)
+                    }
+                    if (nextTaskLine.isNotBlank()) {
+                        Text(nextTaskLine, color = theme.metaTextColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 // 左下角：红绿灯损失厌恶待扣总览卡（点此开免罚/规则控制台）
@@ -1213,6 +1239,9 @@ private fun IdleLayoutClassicSplit(
                     Text("$clockH:$clockM", color = theme.clockMainColor, fontSize = 56.sp, fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp, maxLines = 1, softWrap = false)
                     Text(":$clockS", color = theme.clockSecColor, fontSize = 56.sp, fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp, maxLines = 1, softWrap = false)
                 }
+                if (nextTaskLine.isNotBlank()) {
+                    Text(nextTaskLine, color = theme.metaTextColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1268,6 +1297,7 @@ private fun IdleLayoutCenteredFiveCards(
     clockM: String,
     clockS: String,
     metaLine: String,
+    nextTaskLine: String = "",
     counts: Map<String, Int>,
     lossAversionConfig: LossAversionConfig = LossAversionConfig(),
     nowMs: Long = System.currentTimeMillis(),
@@ -1331,6 +1361,7 @@ private fun IdleLayoutCenteredFiveCards(
                     )
                 }
             }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = "$clockH:$clockM",
@@ -1346,6 +1377,17 @@ private fun IdleLayoutCenteredFiveCards(
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.padding(bottom = 10.dp, start = 2.dp)
                 )
+            }
+                if (nextTaskLine.isNotBlank()) {
+                    Text(
+                        text = nextTaskLine,
+                        color = theme.metaTextColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -1457,6 +1499,7 @@ private fun IdleLayoutAppleTiles(
     clockM: String,
     clockS: String,
     metaLine: String,
+    nextTaskLine: String = "",
     counts: Map<String, Int>,
     lossAversionConfig: LossAversionConfig = LossAversionConfig(),
     nowMs: Long = System.currentTimeMillis(),
@@ -1498,6 +1541,7 @@ private fun IdleLayoutAppleTiles(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom
@@ -1523,6 +1567,17 @@ private fun IdleLayoutAppleTiles(
                     maxLines = 1,
                     softWrap = false
                 )
+            }
+                if (nextTaskLine.isNotBlank()) {
+                    Text(
+                        text = nextTaskLine,
+                        color = theme.metaTextColor,
+                        fontSize = if (isLandscape) 12.sp else 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             IdleBottomSwitchPills(theme, layoutIndex, styleIndex, customColorEnabled, fingerState, pillsVisible, canUndoLast = totalChecks > 0, onUndoLast = {
                 val target = DefaultIdleMicroActions.lastOrNull { (counts[it.id] ?: 0) > 0 }
@@ -1755,6 +1810,7 @@ private fun IdleLayoutEditorialVerticalClock(
     clockM: String,
     clockS: String,
     metaLine: String,
+    nextTaskLine: String = "",
     counts: Map<String, Int>,
     lossAversionConfig: LossAversionConfig = LossAversionConfig(),
     nowMs: Long = System.currentTimeMillis(),
@@ -1788,11 +1844,23 @@ private fun IdleLayoutEditorialVerticalClock(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Text(metaLine, color = theme.metaTextColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy((-14).dp)) {
                 Text(clockH, color = theme.clockMainColor, fontSize = if (isLandscape) 92.sp else 68.sp, fontWeight = FontWeight.Black, lineHeight = if (isLandscape) 90.sp else 66.sp)
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(clockM, color = theme.clockSecColor, fontSize = if (isLandscape) 92.sp else 68.sp, fontWeight = FontWeight.Black, lineHeight = if (isLandscape) 90.sp else 66.sp)
                     Text(":$clockS", color = theme.metaTextColor, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 14.dp, start = 4.dp))
+                }
+            }
+                if (nextTaskLine.isNotBlank()) {
+                    Text(
+                        text = nextTaskLine,
+                        color = theme.metaTextColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1896,6 +1964,7 @@ private fun IdleLayoutGestureBigButtons(
     clockM: String,
     clockS: String,
     metaLine: String,
+    nextTaskLine: String = "",
     counts: Map<String, Int>,
     lossAversionConfig: LossAversionConfig = LossAversionConfig(),
     nowMs: Long = System.currentTimeMillis(),
@@ -1933,9 +2002,21 @@ private fun IdleLayoutGestureBigButtons(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("$clockH:$clockM:$clockS", color = theme.clockMainColor, fontSize = 34.sp, fontWeight = FontWeight.Black)
                 Text(metaLine, color = theme.metaTextColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+                if (nextTaskLine.isNotBlank()) {
+                    Text(
+                        text = nextTaskLine,
+                        color = theme.metaTextColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             val pillBg = when {
                 isExemptToday -> Color(0xFF0284C7)
