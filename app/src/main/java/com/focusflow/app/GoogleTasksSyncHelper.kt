@@ -43,6 +43,67 @@ data class GoogleTasksSyncResult(
  */
 object GoogleTasksSyncHelper {
     private const val PREF_NAME = "focus_flow_gtasks_sync"
+    const val ROLLING_WINDOW_DAYS = 15
+
+    /** 返回滚动近 15 天窗口：[今天往前14天 00:00:00.000, 今天 23:59:59.999]（含今天共 15 天） */
+    fun rolling15DayWindow(): Pair<Long, Long> {
+        val startCal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, -(ROLLING_WINDOW_DAYS - 1))
+        }
+        val endCal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }
+        return startCal.timeInMillis to endCal.timeInMillis
+    }
+
+    /** 返回友好日期范围文案，例如 "12/01 - 今日" */
+    fun rolling15DayLabel(): String {
+        val (startMs, _) = rolling15DayWindow()
+        val cal = Calendar.getInstance().apply { timeInMillis = startMs }
+        val m = cal.get(Calendar.MONTH) + 1
+        val d = cal.get(Calendar.DAY_OF_MONTH)
+        return String.format(java.util.Locale.US, "%02d/%02d - 今日", m, d)
+    }
+
+    private fun parseFlexibleTimestampMs(raw: String?): Long {
+        if (raw.isNullOrBlank()) return 0L
+        val s = raw.trim()
+        val num = s.toLongOrNull()
+        if (num != null && num > 0L) {
+            return when {
+                num >= 100_000_000_000L -> num // epoch millis
+                num in 1_000_000_000L..99_999_999_999L -> num * 1000L // epoch seconds
+                num in 20000101L..20991231L -> {
+                    val y = (num / 10000L).toInt()
+                    val m = ((num % 10000L) / 100L).toInt()
+                    val d = (num % 100L).toInt()
+                    Calendar.getInstance().apply {
+                        set(y, (m - 1).coerceIn(0, 11), d.coerceIn(1, 31), 12, 0, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                }
+                else -> 0L
+            }
+        }
+        // ISO date string e.g. 2026-12-15 or 2026-12-15T00:00:00Z
+        if (s.length >= 10 && s[4] == '-' && s[7] == '-') {
+            val y = s.substring(0, 4).toIntOrNull() ?: return 0L
+            val m = s.substring(5, 7).toIntOrNull() ?: return 0L
+            val d = s.substring(8, 10).toIntOrNull() ?: return 0L
+            return Calendar.getInstance().apply {
+                set(y, (m - 1).coerceIn(0, 11), d.coerceIn(1, 31), 12, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+        return 0L
+    }
     private const val KEY_DISMISSED_IDS = "dismissed_gtask_ids"
     private const val KEY_TASK_META_MAP = "gtask_source_meta_json"
     private const val KEY_LAST_REMOTE_DONE = "gtask_last_remote_done_json"
@@ -396,11 +457,23 @@ object GoogleTasksSyncHelper {
             saveLastRemoteDoneMap(context, lastRemoteDone)
         }
 
-        val merged = if (newlyAdded.isNotEmpty()) newlyAdded + updatedExisting else updatedExisting
-        val status = if (sources.isEmpty()) {
-            "监听中（未检测到新 Tasks）"
+        // 滚动 15 天自动淘汰：已成功读到 Tasks 时，把滑出近 15 天窗口的旧 gtask 自动清理（不影响本地手写任务）
+        val prunedExisting = if (discovered.isNotEmpty()) {
+            val kept = updatedExisting.filter { item ->
+                if (!item.id.startsWith("gtask_")) true
+                else item.id in discovered
+            }
+            if (kept.size != updatedExisting.size) changed = true
+            kept
         } else {
-            "双向实时：${sources.joinToString(" + ")}"
+            updatedExisting
+        }
+
+        val merged = if (newlyAdded.isNotEmpty()) newlyAdded + prunedExisting else prunedExisting
+        val status = if (sources.isEmpty()) {
+            "近15天监听中（${rolling15DayLabel()}）"
+        } else {
+            "近15天双向(${rolling15DayLabel()})：${sources.joinToString(" + ")}"
         }
 
         GoogleTasksSyncResult(
@@ -502,15 +575,26 @@ object GoogleTasksSyncHelper {
                     val idCol = lowerMap["server_id"] ?: lowerMap["task_id"] ?: lowerMap["id"] ?: lowerMap["_id"]
                     val doneCol = lowerMap["completed"] ?: lowerMap["is_completed"] ?: lowerMap["status"]
                     val delCol = lowerMap["deleted"] ?: lowerMap["is_deleted"] ?: lowerMap["hidden"]
+                    val dateCol = lowerMap["due_date"] ?: lowerMap["due"] ?: lowerMap["due_millis"]
+                        ?: lowerMap["due_time"] ?: lowerMap["scheduled_date"] ?: lowerMap["scheduled_millis"]
+                        ?: lowerMap["updated"] ?: lowerMap["last_modified"] ?: lowerMap["modified_time"]
+                        ?: lowerMap["created"] ?: lowerMap["created_time"] ?: lowerMap["timestamp"]
+                    val (winStartMs, winEndMs) = rolling15DayWindow()
 
-                    val selectCols = listOfNotNull(idCol, titleCol, doneCol, delCol).distinct()
+                    val selectCols = listOfNotNull(idCol, titleCol, doneCol, delCol, dateCol).distinct()
                     val sql = "SELECT ${selectCols.joinToString(",") { "`$it`" }} FROM `$table` LIMIT 300"
                     db.rawQuery(sql, null).use { c ->
                         val iId = idCol?.let { c.getColumnIndex(it) } ?: -1
                         val iTitle = c.getColumnIndex(titleCol)
                         val iDone = doneCol?.let { c.getColumnIndex(it) } ?: -1
                         val iDel = delCol?.let { c.getColumnIndex(it) } ?: -1
+                        val iDate = dateCol?.let { c.getColumnIndex(it) } ?: -1
                         while (c.moveToNext()) {
+                            if (iDate >= 0) {
+                                val rawDate = try { c.getString(iDate) } catch (_: Exception) { null }
+                                val tsMs = parseFlexibleTimestampMs(rawDate)
+                                if (tsMs > 0L && (tsMs < winStartMs || tsMs > winEndMs)) continue
+                            }
                             if (iDel >= 0) {
                                 val delVal = try { c.getInt(iDel) } catch (_: Exception) { 0 }
                                 if (delVal != 0) continue
@@ -566,15 +650,26 @@ object GoogleTasksSyncHelper {
                     val idCol = lowerMap["server_id"] ?: lowerMap["task_id"] ?: lowerMap["id"] ?: lowerMap["_id"]
                     val doneCol = lowerMap["completed"] ?: lowerMap["is_completed"] ?: lowerMap["status"]
                     val delCol = lowerMap["deleted"] ?: lowerMap["is_deleted"]
+                    val dateCol = lowerMap["due_date"] ?: lowerMap["due"] ?: lowerMap["due_millis"]
+                        ?: lowerMap["due_time"] ?: lowerMap["scheduled_date"] ?: lowerMap["scheduled_millis"]
+                        ?: lowerMap["updated"] ?: lowerMap["last_modified"] ?: lowerMap["modified_time"]
+                        ?: lowerMap["created"] ?: lowerMap["created_time"] ?: lowerMap["timestamp"]
+                    val (winStartMs, winEndMs) = rolling15DayWindow()
                     if (blobCol != null) {
-                        val selectCols = listOfNotNull(idCol, blobCol, doneCol, delCol).distinct()
+                        val selectCols = listOfNotNull(idCol, blobCol, doneCol, delCol, dateCol).distinct()
                         val sql = "SELECT ${selectCols.joinToString(",") { "`$it`" }} FROM `$table` LIMIT 200"
                         db.rawQuery(sql, null).use { c ->
                             val iId = idCol?.let { c.getColumnIndex(it) } ?: -1
                             val iBlob = c.getColumnIndex(blobCol)
                             val iDone = doneCol?.let { c.getColumnIndex(it) } ?: -1
                             val iDel = delCol?.let { c.getColumnIndex(it) } ?: -1
+                            val iDate = dateCol?.let { c.getColumnIndex(it) } ?: -1
                             while (c.moveToNext()) {
+                                if (iDate >= 0) {
+                                    val rawDate = try { c.getString(iDate) } catch (_: Exception) { null }
+                                    val tsMs = parseFlexibleTimestampMs(rawDate)
+                                    if (tsMs > 0L && (tsMs < winStartMs || tsMs > winEndMs)) continue
+                                }
                                 if (iDel >= 0) {
                                     val delVal = try { c.getInt(iDel) } catch (_: Exception) { 0 }
                                     if (delVal != 0) continue
@@ -695,12 +790,11 @@ object GoogleTasksSyncHelper {
 
     private fun readFromCalendarTasks(context: Context): List<ExternalGoogleTask> {
         val result = mutableListOf<ExternalGoogleTask>()
-        val startCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -7) }
-        val endCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 30) }
+        val (winStartMs, winEndMs) = rolling15DayWindow()
 
         val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
-        ContentUris.appendId(builder, startCal.timeInMillis)
-        ContentUris.appendId(builder, endCal.timeInMillis)
+        ContentUris.appendId(builder, winStartMs)
+        ContentUris.appendId(builder, winEndMs)
 
         val projection = arrayOf(
             CalendarContract.Instances.EVENT_ID,

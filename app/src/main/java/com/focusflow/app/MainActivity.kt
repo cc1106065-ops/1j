@@ -925,7 +925,7 @@ fun FocusFlowApp() {
                     schedulePeekSec = 0
                 } else {
                     openSchedulePeek(1)
-                    toastMessage = "$prefix：今日任务清单"
+                    toastMessage = "$prefix：近15天任务（${GoogleTasksSyncHelper.rolling15DayLabel()}）"
                 }
             }
             TouchAction.SHOW_SCHEDULE_AND_TASKS -> {
@@ -4252,7 +4252,7 @@ private fun SchedulePeekOverlay(
                 ) {
                     listOf(
                         0 to "今日日程 (${events.size})",
-                        1 to "今日任务 (${todos.count { !it.done }})",
+                        1 to "近15天任务 (${todos.count { !it.done }})",
                         2 to "日程+任务"
                     ).forEach { (idx, label) ->
                         val selected = activeTab == idx
@@ -4359,7 +4359,7 @@ private fun SchedulePeekOverlay(
                                 )
                             }
                             Column(modifier = Modifier.weight(0.85f).fillMaxHeight()) {
-                                Text("今日任务（拿快递/退货等）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SubGray)
+                                Text("近15天任务（${GoogleTasksSyncHelper.rolling15DayLabel()}）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SubGray)
                                 Spacer(modifier = Modifier.height(6.dp))
                                 TodoPeekList(
                                     todos = todos,
@@ -4386,7 +4386,7 @@ private fun SchedulePeekOverlay(
                                 onToggleEventDone = onToggleEventDone,
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             )
-                            Text("今日任务（拿快递/退货等）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SubGray)
+                            Text("近15天任务（${GoogleTasksSyncHelper.rolling15DayLabel()}）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SubGray)
                             TodoPeekList(
                                 todos = todos,
                                 compact = true,
@@ -4531,7 +4531,7 @@ private fun TodoPeekList(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "暂无今日任务\n点「+ 加任务」添加拿快递、退货等事项",
+                text = "近 15 天暂无待办任务\n点「+ 加任务」或等待 Google Tasks 自动同步",
                 fontSize = 14.sp,
                 color = SubGray,
                 textAlign = TextAlign.Center
