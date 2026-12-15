@@ -1776,11 +1776,7 @@ private fun AppleTileCell(
                     fontSize = if (isLandscape) 14.sp else 12.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
-                Text(
-                    text = "长按设次数",
-                    color = Color.White.copy(alpha = 0.78f),
-                    fontSize = 9.sp
-                )
+
             }
             Box(
                 modifier = Modifier
@@ -1928,7 +1924,7 @@ private fun IdleLayoutEditorialVerticalClock(
                         Text("0${idx + 1}", color = Color.White.copy(alpha = 0.85f), fontSize = 18.sp, fontWeight = FontWeight.Black)
                         Column {
                             Text(item.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (target > 0) "$cnt / $target 次 · 长按设次数" else "已做 $cnt 次 · 长按设次数", color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (target > 0) "$cnt / $target 次" else "已做 $cnt 次", color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     Box(

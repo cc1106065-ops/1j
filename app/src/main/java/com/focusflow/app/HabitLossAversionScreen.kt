@@ -72,7 +72,7 @@ object LossAversionStore {
     private const val KEY_REFUND_45M_DONE = "refund_le_45m_penalties_v1_done"
 
     const val MICRO_PENALTY_TENTHS_PER_MISS = 5   // 每次未达标扣 0.5 专注币
-    const val FOCUS_BLOCK_PENALTY_TENTHS = 10     // 专注块失约扣 1.0 专注币
+    const val FOCUS_BLOCK_PENALTY_TENTHS = 5      // 专注块失约扣 0.5 专注币
     const val MIN_FOCUS_BLOCK_MINUTES = 45        // 仅严格超过 45 分钟（>45分钟）的任务才参与失约扣币，<=45分钟一律不扣
 
     private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -429,7 +429,7 @@ object LossAversionStore {
                     id = recId,
                     itemId = "penalty_focus_block",
                     title = "专注块失约扣币 · ${ev.title.take(14)}",
-                    cost = 1,
+                    cost = 0,
                     costTenths = FOCUS_BLOCK_PENALTY_TENTHS,
                     dateKey = today,
                     timeStr = hmFmt.format(Date(ev.endMillis)),
@@ -780,7 +780,7 @@ fun HabitLossAversionScreen(
                             }
                         )
                         RuleChip(
-                            text = if (config.focusBlockPenaltyEnabled) "专注块失约：扣1币" else "专注块失约：关",
+                            text = if (config.focusBlockPenaltyEnabled) "专注块失约：扣0.5币" else "专注块失约：关",
                             onClick = {
                                 onUpdateConfig(config.copy(focusBlockPenaltyEnabled = !config.focusBlockPenaltyEnabled))
                             }
@@ -848,7 +848,7 @@ fun HabitLossAversionScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "今日专注块失约监督（≥超过45分钟 · 失约 -1 币）",
+                            text = "今日专注块失约监督（>45分钟 · 失约 -0.5 币）",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Black,
                             color = Color(0xFFF1F5F9)
@@ -1446,7 +1446,7 @@ fun LossAversionControlDialog(
                     }
                 )
                 RuleChip(
-                    text = if (config.focusBlockPenaltyEnabled) "专注块失约：扣1币" else "专注块失约：关",
+                    text = if (config.focusBlockPenaltyEnabled) "专注块失约：扣0.5币" else "专注块失约：关",
                     onClick = {
                         onUpdateConfig(config.copy(focusBlockPenaltyEnabled = !config.focusBlockPenaltyEnabled))
                     }
