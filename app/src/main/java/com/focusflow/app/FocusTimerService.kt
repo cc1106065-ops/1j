@@ -74,6 +74,7 @@ class FocusTimerService : Service() {
         const val ACTION_RETURN_AUTO = "com.focusflow.RETURN_AUTO"
         const val ACTION_CANCEL_REWARD_PLAN = "com.focusflow.CANCEL_REWARD_PLAN"
         const val ACTION_EXTEND_10_MIN = "com.focusflow.EXTEND_10_MIN"
+        const val ACTION_DELAY_TASK = "com.focusflow.DELAY_TASK"
         const val ACTION_START_POMODORO = "com.focusflow.START_POMODORO"
         const val ACTION_SKIP_POMODORO_BREAK = "com.focusflow.SKIP_POMODORO_BREAK"
 
@@ -173,6 +174,19 @@ class FocusTimerService : Service() {
             val intent = Intent(context, FocusTimerService::class.java).apply {
                 action = ACTION_EXTEND_10_MIN
                 putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_ID, taskId)
+                putExtra(EXTRA_EXTEND_MIN, minutes.coerceIn(1, 120))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun delayTask(context: Context, taskId: String, minutes: Int = 5) {
+            val intent = Intent(context, FocusTimerService::class.java).apply {
+                action = ACTION_DELAY_TASK
                 putExtra(EXTRA_ID, taskId)
                 putExtra(EXTRA_EXTEND_MIN, minutes.coerceIn(1, 120))
             }
@@ -680,6 +694,40 @@ class FocusTimerService : Service() {
                 pomodoroActive = false
                 pomodoroIsBreak = false
                 pomodoroRound = 0
+                forceReloadCalendar = true
+            }
+            ACTION_DELAY_TASK -> {
+                val now = System.currentTimeMillis()
+                val reqTaskId = intent.getStringExtra(EXTRA_ID).orEmpty()
+                val delayMin = intent.getIntExtra(EXTRA_EXTEND_MIN, 5).coerceIn(1, 120)
+                val today = currentDayKey()
+                if (shiftDateKey != today) {
+                    shiftDateKey = today
+                    eventShiftMsMap.clear()
+                }
+                val currentList = lastShiftedEvents.sortedBy { it.startMillis }
+                val targetEv = if (reqTaskId.isNotBlank()) {
+                    currentList.firstOrNull { it.id == reqTaskId }
+                } else {
+                    currentList.lastOrNull { now >= it.startMillis && now < it.endMillis }
+                }
+                if (targetEv != null) {
+                    val desiredStartMs = now + delayMin * 60_000L
+                    val deltaMs = (desiredStartMs - targetEv.startMillis).coerceAtLeast(delayMin * 60_000L)
+                    eventShiftMsMap[targetEv.id] = (eventShiftMsMap[targetEv.id] ?: 0L) + deltaMs
+                    saveTodayShifts()
+                    if (lastActiveCalId == targetEv.id) {
+                        lastActiveCalId = ""
+                        lastActiveCalTitle = ""
+                        lastActiveCalEndMs = 0L
+                    }
+                    TimerRepository.dismissFinishPrompt()
+                    val updated = applyTodayShifts(rawCachedEvents)
+                    lastShiftedEvents = updated
+                    TimerRepository.updateEvents(updated)
+                    cachedQueue = CalendarHelper.toQueuedTasks(updated)
+                    evaluateTick(now)
+                }
                 forceReloadCalendar = true
             }
             ACTION_RETURN_AUTO -> {

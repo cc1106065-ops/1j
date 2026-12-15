@@ -1936,6 +1936,19 @@ fun FocusFlowApp() {
                 onReturnAuto = {
                     FocusTimerService.sendAction(context, FocusTimerService.ACTION_RETURN_AUTO)
                 },
+                onDelayCurrentTask = { taskId, title, minutes ->
+                    FocusTimerService.delayTask(context, taskId, minutes)
+                    if (focusSettings.pokeFeedbackVibrate) {
+                        VibrationHelper.vibrateCustom(
+                            context = context,
+                            durationMs = 35,
+                            gapMs = 20,
+                            count = 1,
+                            amplitudePercent = focusSettings.vibrateAmplitude
+                        )
+                    }
+                    toastMessage = "已延迟「$title」$minutes 分钟，到点自动开始"
+                },
                 onExtendMinutes = { title, taskId, minutes ->
                     FocusTimerService.extendMinutes(context, title, taskId, minutes)
                     toastMessage = "已延迟 +${minutes} 分钟（连续后续任务自动顺延，不影响下午日程）"
@@ -2829,6 +2842,7 @@ fun FocusScreen(
     syncedNowMs: Long = System.currentTimeMillis(),
     weatherText: String = "",
     onStartTaskEarly: (QueuedTask) -> Unit,
+    onDelayCurrentTask: (String, String, Int) -> Unit = { _, _, _ -> },
     onReturnAuto: () -> Unit,
     onExtendMinutes: (String, String, Int) -> Unit = { _, _, _ -> },
     onCompleteTaskFromBanner: (FinishExtendPrompt) -> Unit = {},
@@ -3181,6 +3195,46 @@ fun FocusScreen(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
+                }
+            }
+        }
+
+        // 日历日程自动执行中：点屏幕唤出底栏时，右上角显示「延迟 5分 | 10分 | 15分」一键推迟开始
+        if (dockVisible && !timerState.isManualMode && timerState.isRunning && timerState.taskId.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(end = 34.dp, top = 12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xDD181A20))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "延迟",
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                listOf(5, 10, 15).forEach { min ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable {
+                                onDelayCurrentTask(timerState.taskId, timerState.taskTitle, min)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "${min}分",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
