@@ -751,7 +751,9 @@ fun IdleMicroActionScreen(
         val ss = secLeft % 60
         val remainStr = if (hh > 0) String.format(Locale.US, "%d:%02d:%02d", hh, mm, ss)
         else String.format(Locale.US, "%02d:%02d", mm, ss)
-        "下一个：${nextUpcomingTask.title} · ${nextUpcomingTask.timeRange} · 还有 $remainStr"
+        val hmFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val rangeStr = "${hmFmt.format(Date(nextUpcomingTask.startMillis))} - ${hmFmt.format(Date(nextUpcomingTask.endMillis))}"
+        "下一个：${nextUpcomingTask.title} · $rangeStr · 还有 $remainStr"
     } else {
         ""
     }
