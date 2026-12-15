@@ -698,8 +698,8 @@ class FocusTimerService : Service() {
             }
             ACTION_DELAY_TASK -> {
                 val now = System.currentTimeMillis()
-                val reqTaskId = intent.getStringExtra(EXTRA_ID).orEmpty()
-                val delayMin = intent.getIntExtra(EXTRA_EXTEND_MIN, 5).coerceIn(1, 120)
+                val reqTaskId = intent?.getStringExtra(EXTRA_ID).orEmpty()
+                val delayMin = (intent?.getIntExtra(EXTRA_EXTEND_MIN, 5) ?: 5).coerceIn(1, 120)
                 val today = currentDayKey()
                 if (shiftDateKey != today) {
                     shiftDateKey = today
