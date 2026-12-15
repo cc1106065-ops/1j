@@ -2342,7 +2342,7 @@ fun FocusFlowApp() {
             )
         }
 
-        // 底部 Dock 栏（含 待办 / 日历 / 专注 / 编辑 / 设置 + 一键隐藏）
+        // 底部 Dock 栏（左下角独立红色「喝水」胶囊 + 主胶囊「日历/专注/记分/兑换/外观/设置」+ 收起圆圈，同上同下）
         val hasNewUpdate = latestRelease != null && (latestRelease?.versionCode ?: 0) > BuildConfig.VERSION_CODE
         AnimatedVisibility(
             visible = dockVisible && !showEditPanel && !showSettingsPanel,
@@ -2350,36 +2350,79 @@ fun FocusFlowApp() {
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (isLandscape) 10.dp else 18.dp)
+                .fillMaxWidth()
+                .padding(
+                    start = if (isLandscape) 16.dp else 10.dp,
+                    end = if (isLandscape) 16.dp else 10.dp,
+                    bottom = if (isLandscape) 10.dp else 18.dp
+                )
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                BottomCapsuleBar(
-                    selectedTab = selectedTab,
-                    hasUpdateBadge = hasNewUpdate,
-                    onSelect = { selectedTab = it },
-                    onEditClick = {
-                        selectedTab = 2
-                        showSettingsPanel = false
-                        showEditPanel = true
-                    },
-                    onSettingsClick = {
-                        showEditPanel = false
-                        showSettingsPanel = true
-                    }
-                )
+                // 左下角独立红色「喝水」胶囊
+                val isWaterActive = selectedTab == 2 && showIdleMicroScreen
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .shadow(8.dp, CircleShape, ambientColor = Color(0x1A000000))
-                        .clip(CircleShape)
-                        .background(BgWhite)
-                        .clickable { dockVisible = false },
+                        .height(50.dp)
+                        .shadow(10.dp, RoundedCornerShape(50), ambientColor = Color(0x26E53935))
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isWaterActive) Color(0xFFC62828) else Color(0xFFE53935))
+                        .clickable {
+                            selectedTab = 2
+                            idleMicroDismissed = false
+                            if (!isIdleClockMode) {
+                                toastMessage = "当前专注中，结束后自动进入喝水界面"
+                            }
+                        }
+                        .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    ChevronIcon(pointUp = false)
+                    Text(
+                        text = "喝水",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // 右侧：主胶囊 + 收起小圆圈
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BottomCapsuleBar(
+                        selectedTab = selectedTab,
+                        hasUpdateBadge = hasNewUpdate,
+                        onSelect = { selectedTab = it },
+                        onEditClick = {
+                            selectedTab = 2
+                            showSettingsPanel = false
+                            showEditPanel = true
+                        },
+                        onSettingsClick = {
+                            showEditPanel = false
+                            showSettingsPanel = true
+                        },
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .shadow(8.dp, CircleShape, ambientColor = Color(0x1A000000))
+                            .clip(CircleShape)
+                            .background(BgWhite)
+                            .clickable { dockVisible = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ChevronIcon(pointUp = false)
+                    }
                 }
             }
         }
