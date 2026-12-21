@@ -1292,6 +1292,14 @@ fun FocusFlowApp() {
     }
     val idleFingerState by idleFingerDetector.state.collectAsState()
 
+    val clockEyeCareDetector = remember { ClockEyeCareCameraDetector(context) }
+    val clockEyeCareCamState by clockEyeCareDetector.state.collectAsState()
+
+    var eyeCareWorkRemainSec by remember { mutableIntStateOf(EYE_CARE_WORK_SECONDS) }
+    var eyeCareIsRedBreak by remember { mutableStateOf(false) }
+    var eyeCareBreakRemainSec by remember { mutableIntStateOf(EYE_CARE_BREAK_SECONDS) }
+    var eyeCareAwayBeforeBreakSec by remember { mutableIntStateOf(0) }
+
     val writeCalendarPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ -> }
@@ -1309,15 +1317,114 @@ fun FocusFlowApp() {
         }
     }
 
+    val clockEyeCareCamPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            updateSettings(focusSettings.copy(clockEyeCareEnabled = true))
+            toastMessage = "时间界面久坐护眼检测已开启"
+        } else {
+            updateSettings(focusSettings.copy(clockEyeCareEnabled = false))
+            clockEyeCareDetector.setActive(false)
+            toastMessage = "未获得摄像头权限，无法开启时间界面护眼检测"
+        }
+    }
+
     val idleFingerCamShouldRun = activityLifecycleActive &&
         selectedTab == 2 &&
         showIdleMicroScreen &&
         focusSettings.idleFingerCameraEnabled
 
-    // 统一协调前置摄像头占用：喝水页手指识别优先，避免与隔空挥手发生 Camera2 冲突
+    // 仅在「纯时间界面」（无任务执行且不在喝水界面）且开关打开时启用护眼摄像头
+    val clockEyeCareShouldRun = activityLifecycleActive &&
+        selectedTab == 2 &&
+        isIdleClockMode &&
+        !showIdleMicroScreen &&
+        focusSettings.clockEyeCareEnabled
+
+    // 时间界面 20 分钟久坐倒计时 + 3 分钟离座红屏护眼状态机
+    LaunchedEffect(clockEyeCareShouldRun, focusSettings.clockEyeCareEnabled, isIdleClockMode) {
+        if (!clockEyeCareShouldRun) {
+            if (!focusSettings.clockEyeCareEnabled || !isIdleClockMode) {
+                eyeCareIsRedBreak = false
+                eyeCareWorkRemainSec = EYE_CARE_WORK_SECONDS
+                eyeCareBreakRemainSec = EYE_CARE_BREAK_SECONDS
+                eyeCareAwayBeforeBreakSec = 0
+            } else {
+                eyeCareIsRedBreak = false
+                eyeCareBreakRemainSec = EYE_CARE_BREAK_SECONDS
+            }
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(1000L)
+            val camNow = clockEyeCareDetector.state.value
+            if (!camNow.isRunning) continue
+            val present = camNow.isPresent
+            if (!eyeCareIsRedBreak) {
+                if (present) {
+                    eyeCareAwayBeforeBreakSec = 0
+                    if (eyeCareWorkRemainSec > 1) {
+                        eyeCareWorkRemainSec -= 1
+                    } else {
+                        eyeCareWorkRemainSec = 0
+                        eyeCareIsRedBreak = true
+                        eyeCareBreakRemainSec = EYE_CARE_BREAK_SECONDS
+                        VibrationHelper.vibrateCustom(
+                            context = context,
+                            durationMs = 180,
+                            gapMs = 120,
+                            count = 2,
+                            amplitudePercent = focusSettings.vibrateAmplitude
+                        )
+                    }
+                } else {
+                    if (eyeCareWorkRemainSec < EYE_CARE_WORK_SECONDS) {
+                        eyeCareAwayBeforeBreakSec += 1
+                        if (eyeCareAwayBeforeBreakSec >= EYE_CARE_AWAY_RESET_SECONDS) {
+                            eyeCareWorkRemainSec = EYE_CARE_WORK_SECONDS
+                            eyeCareAwayBeforeBreakSec = 0
+                        }
+                    }
+                }
+            } else {
+                // 红屏期间：人在屏幕前时 3:00 倒计时死锁暂停；离开后才开始倒计时
+                if (!present) {
+                    if (eyeCareBreakRemainSec > 1) {
+                        eyeCareBreakRemainSec -= 1
+                    } else {
+                        eyeCareIsRedBreak = false
+                        eyeCareWorkRemainSec = EYE_CARE_WORK_SECONDS
+                        eyeCareBreakRemainSec = EYE_CARE_BREAK_SECONDS
+                        eyeCareAwayBeforeBreakSec = 0
+                        VibrationHelper.vibrateCustom(
+                            context = context,
+                            durationMs = 120,
+                            gapMs = 80,
+                            count = 1,
+                            amplitudePercent = focusSettings.vibrateAmplitude
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val clockEyeCareUiState = ClockEyeCareUiState(
+        enabled = focusSettings.clockEyeCareEnabled && isIdleClockMode && !showIdleMicroScreen,
+        isCameraRunning = clockEyeCareCamState.isRunning,
+        isPresent = clockEyeCareCamState.isPresent,
+        workRemainSec = eyeCareWorkRemainSec,
+        isRedBreakActive = eyeCareIsRedBreak,
+        breakRemainSec = eyeCareBreakRemainSec
+    )
+
+    // 统一协调前置摄像头占用：喝水页手指识别 > 时间界面护眼检测 > 隔空挥手，彻底避免 Camera2 冲突
     LaunchedEffect(
         idleFingerCamShouldRun,
+        clockEyeCareShouldRun,
         focusSettings.idleFingerCameraEnabled,
+        focusSettings.clockEyeCareEnabled,
         focusSettings.airWaveEnabled,
         focusSettings.airWaveSensitivity,
         focusSettings.airWaveFlipHorizontal,
@@ -1325,6 +1432,7 @@ fun FocusFlowApp() {
         rootGranted
     ) {
         if (idleFingerCamShouldRun) {
+            clockEyeCareDetector.setActive(false)
             airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
             var hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
@@ -1339,8 +1447,25 @@ fun FocusFlowApp() {
                 idleFingerDetector.setActive(false)
                 idleFingerCamPermLauncher.launch(Manifest.permission.CAMERA)
             }
+        } else if (clockEyeCareShouldRun) {
+            idleFingerDetector.setActive(false)
+            airWaveDetector.updateConfig(false, focusSettings.airWaveSensitivity, focusSettings.airWaveFlipHorizontal, focusSettings.airWaveProximityGuard)
+            var hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!hasCam && rootGranted) {
+                RootAutomationHelper.grantCameraPermissionWithRoot(context.packageName)
+                hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+            if (hasCam) {
+                clockEyeCareDetector.setActive(true)
+            } else {
+                clockEyeCareDetector.setActive(false)
+                clockEyeCareCamPermLauncher.launch(Manifest.permission.CAMERA)
+            }
         } else {
             idleFingerDetector.setActive(false)
+            clockEyeCareDetector.setActive(false)
             if (focusSettings.airWaveEnabled) {
                 var hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                     PackageManager.PERMISSION_GRANTED
@@ -1449,7 +1574,10 @@ fun FocusFlowApp() {
         act?.onActivityLifecycleActive = { active ->
             activityLifecycleActive = active
             airWaveDetector.setLifecycleActive(active)
-            if (!active) idleFingerDetector.setActive(false)
+            if (!active) {
+                idleFingerDetector.setActive(false)
+                clockEyeCareDetector.setActive(false)
+            }
         }
         onDispose {
             act?.onTouchActivityState = null
@@ -1458,6 +1586,7 @@ fun FocusFlowApp() {
             motionDetector.stopListening()
             airWaveDetector.release()
             idleFingerDetector.release()
+            clockEyeCareDetector.release()
             proximityWaveDetector.release()
             deskDoubleTapDetector.release()
         }
@@ -2058,6 +2187,13 @@ fun FocusFlowApp() {
                 idleCustomBgLightness = focusSettings.idleCustomBgLightness,
                 idleCustomAccentHue = focusSettings.idleCustomAccentHue,
                 idleFingerState = idleFingerState,
+                clockEyeCareUiState = clockEyeCareUiState,
+                onDismissClockEyeCareBreak = {
+                    eyeCareIsRedBreak = false
+                    eyeCareWorkRemainSec = EYE_CARE_WORK_SECONDS
+                    eyeCareBreakRemainSec = EYE_CARE_BREAK_SECONDS
+                    eyeCareAwayBeforeBreakSec = 0
+                },
                 idleAutoUndo = idleAutoUndo,
                 idleAutoUndoRemainSec = idleAutoUndoRemainSec,
                 isIdleClockMode = isIdleClockMode,
@@ -2924,6 +3060,8 @@ fun FocusScreen(
     idleCustomBgLightness: Float = 0.96f,
     idleCustomAccentHue: Float = 215f,
     idleFingerState: IdleFingerDetectState = IdleFingerDetectState(),
+    clockEyeCareUiState: ClockEyeCareUiState = ClockEyeCareUiState(),
+    onDismissClockEyeCareBreak: () -> Unit = {},
     idleAutoUndo: IdleAutoCheckUndo? = null,
     idleAutoUndoRemainSec: Int = 0,
     isIdleClockMode: Boolean = false,
@@ -3306,7 +3444,28 @@ fun FocusScreen(
             }
         }
 
+        // 纯时间界面右上角：护眼 20 分钟久坐倒计时小胶囊（仅在时间界面且未进入红屏时显示）
+        if (isIdleClockMode && !showIdleMicroScreen && clockEyeCareUiState.enabled && !clockEyeCareUiState.isRedBreakActive) {
+            val isClockDarkBg = (containerBg.red * 0.299f + containerBg.green * 0.587f + containerBg.blue * 0.114f) < 0.45f
+            ClockEyeCareTopRightPill(
+                uiState = clockEyeCareUiState,
+                isDarkBg = isClockDarkBg,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = if (showMotionStatusLight) 34.dp else 14.dp, top = 12.dp)
+            )
+        }
+
         } // end else (not pomodoro break / idle micro)
+
+        // 纯时间界面满 20 分钟全屏红屏护眼覆盖层（离开 3 分钟后自动恢复，人在屏幕前倒计时不走）
+        if (isIdleClockMode && !showIdleMicroScreen && clockEyeCareUiState.enabled && clockEyeCareUiState.isRedBreakActive) {
+            ClockEyeCareRedBreakOverlay(
+                uiState = clockEyeCareUiState,
+                isLandscape = isLandscape,
+                onManualDismiss = onDismissClockEyeCareBreak
+            )
+        }
 
         // 顶部居中：专注结束悬浮操作卡（多档延迟 +5/+10/+15 分钟 + 下方「完成此任务」计入记分板，同时间自动收起）
         AnimatedVisibility(

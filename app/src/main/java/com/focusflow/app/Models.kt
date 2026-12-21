@@ -102,6 +102,7 @@ data class FocusSettings(
     val idleMicroStyleIndex: Int = 0, // 空档喝水/微行动界面预设配色（0..9 共10套，默认 0=极简纯白）
     val idleMicroLayoutIndex: Int = 0, // 空档喝水界面布局规格（0..4 共5种精致规格）
     val idleFingerCameraEnabled: Boolean = false, // 喝水界面专属摄像头手指识别（比 1–5 自动打卡）
+    val clockEyeCareEnabled: Boolean = true, // 时间界面专属前置摄像头久坐 20 分钟护眼红屏提醒（离开 3 分钟才解除）
     val idleCustomColorEnabled: Boolean = false, // 喝水界面自定义手调色开关
     val idleCustomBgHue: Float = 210f, // 自定义背景色相 (0..360)
     val idleCustomBgLightness: Float = 0.96f, // 自定义背景明暗 (0.06..0.98)

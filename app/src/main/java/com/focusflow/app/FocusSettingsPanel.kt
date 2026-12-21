@@ -80,6 +80,7 @@ fun loadFocusSettings(context: Context): FocusSettings {
         idleMicroStyleIndex = p.getInt("set_idle_micro_style", 0).coerceIn(0, IdleMicroThemes.lastIndex),
         idleMicroLayoutIndex = p.getInt("set_idle_micro_layout", 0).coerceIn(0, IdleMicroLayoutSpecs.lastIndex),
         idleFingerCameraEnabled = p.getBoolean("set_idle_finger_cam", false),
+        clockEyeCareEnabled = p.getBoolean("set_clock_eye_care_on", true),
         idleCustomColorEnabled = p.getBoolean("set_idle_custom_color", false),
         idleCustomBgHue = p.getFloat("set_idle_bg_hue", 210f).coerceIn(0f, 360f),
         idleCustomBgLightness = p.getFloat("set_idle_bg_light", 0.96f).coerceIn(0.06f, 0.98f),
@@ -160,6 +161,7 @@ fun saveFocusSettings(context: Context, s: FocusSettings) {
         .putInt("set_idle_micro_style", s.idleMicroStyleIndex)
         .putInt("set_idle_micro_layout", s.idleMicroLayoutIndex)
         .putBoolean("set_idle_finger_cam", s.idleFingerCameraEnabled)
+        .putBoolean("set_clock_eye_care_on", s.clockEyeCareEnabled)
         .putBoolean("set_idle_custom_color", s.idleCustomColorEnabled)
         .putFloat("set_idle_bg_hue", s.idleCustomBgHue)
         .putFloat("set_idle_bg_light", s.idleCustomBgLightness)
@@ -1237,6 +1239,26 @@ private fun SystemUpdateSection(
             Switch(
                 checked = settings.idleFingerCameraEnabled,
                 onCheckedChange = { onChange(settings.copy(idleFingerCameraEnabled = it)) }
+            )
+        }
+
+        // 时间界面专属：前置摄像头久坐 20 分钟护眼红屏提醒开关
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFFFEF2F2))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("时间界面 · 久坐 20 分钟红屏护眼提醒", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PanelInk)
+                Text("仅在纯时间界面开启前置镜头：检测到在座满 20 分钟全屏变红提醒远眺；你在座位上时 3 分钟倒计时暂停，离开后才开始 3:00 倒计时", fontSize = 10.sp, color = PanelSub)
+            }
+            Switch(
+                checked = settings.clockEyeCareEnabled,
+                onCheckedChange = { onChange(settings.copy(clockEyeCareEnabled = it)) }
             )
         }
 
